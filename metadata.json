@@ -1,0 +1,6 @@
+{
+  "name": "VoxStage Studio",
+  "description": "YouTube channel analytics, creator skills, and 3D animated character video studio with Gemini voiceover, live sources, and internet B-roll video compositing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
