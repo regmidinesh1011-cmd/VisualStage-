@@ -1,0 +1,541 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Global Security Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'dineshregmi064@gmail.com'
+      );
+    }
+
+    function parentUserActive(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.accountStatus != 'locked';
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 320));
+    }
+
+    function isBoundedMapList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen &&
+        (arr.size() == 0 || arr[0] is map);
+    }
+
+    // --- Entity Validation Blueprints (Synchronized with firebase-blueprint.json) ---
+    function isValidUserProfile(data) {
+      return isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 280)) &&
+        (!('youtubeHandle' in data) || (data.youtubeHandle is string && data.youtubeHandle.size() <= 80)) &&
+        (!('avatarUrl' in data) || (
+          data.avatarUrl is string &&
+          data.avatarUrl.size() >= 1 &&
+          data.avatarUrl.size() <= 300 &&
+          data.avatarUrl.matches('^(preset:(crimson|cobalt|emerald|amber|slate)|https://[^\\s]+)$')
+        )) &&
+        (!('defaultCharacter' in data) || data.defaultCharacter in ['alex', 'nova', 'orion', 'vega']) &&
+        (!('defaultVoice' in data) || data.defaultVoice in ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']) &&
+        data.role in ['creator', 'admin'] &&
+        data.authProvider in ['google', 'password'] &&
+        data.accountStatus in ['active', 'locked'] &&
+        data.securityTier in ['standard', 'strict'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.lastLoginAt is timestamp;
+    }
+
+    function isValidAdminRegistry(data) {
+      return isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        isValidId(data.grantedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCreatorSkill(data, expectedUserId) {
+      return isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == expectedUserId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+        (!('channelTag' in data) || (data.channelTag is string && data.channelTag.size() <= 120)) &&
+        (!('status' in data) || data.status in ['active', 'pinned', 'archived']) &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 500 &&
+        data.hookFormula is string && data.hookFormula.size() >= 1 && data.hookFormula.size() <= 300 &&
+        data.pacing in ['fast', 'measured', 'cinematic'] &&
+        data.citationDensity in ['high', 'balanced', 'minimal'] &&
+        data.defaultLayout in ['split_screen', 'pip_host', 'broll_cutaway', 'stage_focus'] &&
+        data.characterArchetype in ['alex', 'nova', 'orion', 'vega'] &&
+        data.voiceName in ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'] &&
+        data.voiceStyle is string && data.voiceStyle.size() >= 1 && data.voiceStyle.size() <= 160 &&
+        data.visualAccent is string && data.visualAccent.size() == 7 && data.visualAccent.matches('^#[0-9a-fA-F]{6}$') &&
+        data.isCustom is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChannelAnalysis(data, expectedUserId) {
+      return isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == expectedUserId &&
+        data.channelInput is string && data.channelInput.size() >= 1 && data.channelInput.size() <= 160 &&
+        data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 120 &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 200 &&
+        data.niche is string && data.niche.size() >= 1 && data.niche.size() <= 120 &&
+        data.audienceProfile is string && data.audienceProfile.size() <= 600 &&
+        (!('contentStrengths' in data) || isBoundedStringList(data.contentStrengths, 10)) &&
+        (!('retentionOpportunities' in data) || isBoundedStringList(data.retentionOpportunities, 10)) &&
+        (!('contentGaps' in data) || isBoundedStringList(data.contentGaps, 10)) &&
+        (!('suggestedTitles' in data) || isBoundedMapList(data.suggestedTitles, 10)) &&
+        (!('topicUpdates' in data) || isBoundedMapList(data.topicUpdates, 10)) &&
+        (!('sources' in data) || isBoundedMapList(data.sources, 12)) &&
+        isValidId(data.recommendedSkillId) &&
+        data.recommendationReason is string && data.recommendationReason.size() <= 400 &&
+        data.sourceCount is int && data.sourceCount >= 0 && data.sourceCount <= 100 &&
+        data.updateCount is int && data.updateCount >= 0 && data.updateCount <= 100 &&
+        (!('status' in data) || data.status in ['active', 'pinned', 'archived']) &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidVideoProduction(data, expectedUserId) {
+      return isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == expectedUserId &&
+        data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 120 &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 200 &&
+        data.videoTitle is string && data.videoTitle.size() >= 1 && data.videoTitle.size() <= 120 &&
+        isValidId(data.skillId) &&
+        data.skillName is string && data.skillName.size() >= 1 && data.skillName.size() <= 80 &&
+        data.characterArchetype in ['alex', 'nova', 'orion', 'vega'] &&
+        data.voiceName in ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'] &&
+        data.sceneCount is int && data.sceneCount >= 1 && data.sceneCount <= 20 &&
+        data.sourceCount is int && data.sourceCount >= 0 && data.sourceCount <= 100 &&
+        data.status in ['draft', 'exported'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSecurityEvent(data, expectedUserId) {
+      return isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == expectedUserId &&
+        data.eventType in [
+          'sign_in',
+          'sign_up',
+          'sign_out',
+          'session_verified',
+          'password_reset',
+          'skill_saved',
+          'security_setting_updated',
+          'api_guarded_action'
+        ] &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 240 &&
+        data.status in ['verified', 'warning', 'blocked'] &&
+        data.clientInfo is string && data.clientInfo.size() >= 1 && data.clientInfo.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidCharacterCostume(data, expectedUserId) {
+      return isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == expectedUserId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.baseArchetype in ['alex', 'nova', 'orion', 'vega'] &&
+        data.templateId in [
+          'broadcast_suit',
+          'sports_jersey',
+          'tech_hoodie',
+          'cyber_armor',
+          'field_jacket',
+          'stage_tux',
+          'custom_photo'
+        ] &&
+        data.outfitStyle in ['suit', 'jersey', 'hoodie', 'armor', 'jacket'] &&
+        data.headwear in ['none', 'headset', 'cap', 'crown_band', 'cyber_visor'] &&
+        data.eyewear in ['none', 'glasses', 'shades', 'visor'] &&
+        isHexColor(data.suitColor) &&
+        isHexColor(data.shirtColor) &&
+        isHexColor(data.accentColor) &&
+        isHexColor(data.skinColor) &&
+        isHexColor(data.hairColor) &&
+        data.badgeText is string && data.badgeText.size() <= 24 &&
+        data.photoMode in ['none', 'face', 'badge', 'both'] &&
+        data.photoRefId is string && data.photoRefId.size() <= 128 && data.photoRefId.matches('^[a-zA-Z0-9_\\-]*$') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Admin Registry
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+      allow create: if isAdmin() &&
+        isValidId(userId) &&
+        isValidAdminRegistry(incoming()) &&
+        incoming().keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        incoming().keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        incoming().uid == userId &&
+        incoming().grantedBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 2. User Profiles (PII Isolated to Owner & Admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerified() && (resource.data.uid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().keys().hasAll([
+          'uid', 'displayName', 'email', 'role', 'authProvider',
+          'accountStatus', 'securityTier', 'createdAt', 'updatedAt', 'lastLoginAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'uid', 'displayName', 'email', 'bio', 'youtubeHandle', 'avatarUrl',
+          'defaultCharacter', 'defaultVoice', 'role', 'authProvider',
+          'accountStatus', 'securityTier', 'createdAt', 'updatedAt', 'lastLoginAt'
+        ]) &&
+        (isOwner(userId) || isAdmin()) &&
+        incoming().uid == userId &&
+        incoming().accountStatus == 'active' &&
+        (incoming().role == 'creator' || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().lastLoginAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().authProvider == existing().authProvider &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'bio', 'youtubeHandle', 'avatarUrl', 'defaultCharacter',
+              'defaultVoice', 'role', 'accountStatus', 'securityTier', 'updatedAt', 'lastLoginAt'
+            ])
+          ) ||
+          (
+            isOwner(userId) &&
+            existing().accountStatus != 'locked' &&
+            incoming().role == existing().role &&
+            incoming().accountStatus == existing().accountStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'bio', 'youtubeHandle', 'avatarUrl', 'defaultCharacter',
+              'defaultVoice', 'securityTier', 'updatedAt', 'lastLoginAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // 3. Creator Skills Subcollection
+      match /skills/{skillId} {
+        allow get: if isValidId(userId) && isValidId(skillId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && (
+          (request.auth.uid == userId && resource.data.ownerId == request.auth.uid) ||
+          isAdmin()
+        );
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(skillId) &&
+          isValidCreatorSkill(incoming(), userId) &&
+          incoming().keys().hasAll([
+            'id', 'ownerId', 'name', 'category', 'description', 'hookFormula',
+            'pacing', 'citationDensity', 'defaultLayout', 'characterArchetype',
+            'voiceName', 'voiceStyle', 'visualAccent', 'isCustom', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'id', 'ownerId', 'name', 'category', 'channelTag', 'status',
+            'description', 'hookFormula', 'pacing', 'citationDensity', 'defaultLayout',
+            'characterArchetype', 'voiceName', 'voiceStyle', 'visualAccent',
+            'isCustom', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().id == skillId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          parentUserActive(userId);
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(skillId) &&
+          isValidCreatorSkill(incoming(), userId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'channelTag', 'status', 'description', 'hookFormula', 'pacing',
+              'citationDensity', 'defaultLayout', 'characterArchetype',
+              'voiceName', 'voiceStyle', 'visualAccent', 'updatedAt'
+            ])) ||
+            (
+              isOwner(userId) &&
+              parentUserActive(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'category', 'channelTag', 'status', 'description', 'hookFormula', 'pacing',
+                'citationDensity', 'defaultLayout', 'characterArchetype',
+                'voiceName', 'voiceStyle', 'visualAccent', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isValidId(userId) && isValidId(skillId) && (
+          isAdmin() || (isOwner(userId) && parentUserActive(userId))
+        );
+      }
+
+      // 4. Channel Analyses Subcollection
+      match /analyses/{analysisId} {
+        allow get: if isValidId(userId) && isValidId(analysisId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && (
+          (request.auth.uid == userId && resource.data.ownerId == request.auth.uid) ||
+          isAdmin()
+        );
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(analysisId) &&
+          isValidChannelAnalysis(incoming(), userId) &&
+          incoming().keys().hasAll([
+            'id', 'ownerId', 'channelInput', 'channelName', 'topic', 'niche',
+            'audienceProfile', 'recommendedSkillId', 'recommendationReason',
+            'sourceCount', 'updateCount', 'createdAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'id', 'ownerId', 'channelInput', 'channelName', 'topic', 'niche',
+            'audienceProfile', 'contentStrengths', 'retentionOpportunities', 'contentGaps',
+            'suggestedTitles', 'topicUpdates', 'sources',
+            'recommendedSkillId', 'recommendationReason',
+            'sourceCount', 'updateCount', 'status', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().id == analysisId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          parentUserActive(userId);
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(analysisId) &&
+          isValidChannelAnalysis(incoming(), userId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().channelInput == existing().channelInput &&
+          incoming().channelName == existing().channelName &&
+          incoming().topic == existing().topic &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            (
+              isOwner(userId) &&
+              parentUserActive(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isValidId(userId) && isValidId(analysisId) && (
+          isAdmin() || (isOwner(userId) && parentUserActive(userId))
+        );
+      }
+
+      // 5. Video Productions Subcollection
+      match /productions/{productionId} {
+        allow get: if isValidId(userId) && isValidId(productionId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && (
+          (request.auth.uid == userId && resource.data.ownerId == request.auth.uid) ||
+          isAdmin()
+        );
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(productionId) &&
+          isValidVideoProduction(incoming(), userId) &&
+          incoming().keys().hasAll([
+            'id', 'ownerId', 'channelName', 'topic', 'videoTitle', 'skillId',
+            'skillName', 'characterArchetype', 'voiceName', 'sceneCount',
+            'sourceCount', 'status', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'id', 'ownerId', 'channelName', 'topic', 'videoTitle', 'skillId',
+            'skillName', 'characterArchetype', 'voiceName', 'sceneCount',
+            'sourceCount', 'status', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().id == productionId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().status == 'draft' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          parentUserActive(userId);
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(productionId) &&
+          isValidVideoProduction(incoming(), userId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'characterArchetype', 'voiceName', 'updatedAt'
+            ])) ||
+            (
+              isOwner(userId) &&
+              parentUserActive(userId) &&
+              existing().status != 'exported' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'characterArchetype', 'voiceName', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isValidId(userId) && isValidId(productionId) && (
+          isAdmin() || (isOwner(userId) && parentUserActive(userId))
+        );
+      }
+
+      // 6. Immutable Security Audit Log Subcollection
+      match /securityEvents/{eventId} {
+        allow get: if isValidId(userId) && isValidId(eventId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && (
+          (request.auth.uid == userId && resource.data.ownerId == request.auth.uid) ||
+          isAdmin()
+        );
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(eventId) &&
+          isValidSecurityEvent(incoming(), userId) &&
+          incoming().keys().hasAll([
+            'id', 'ownerId', 'eventType', 'summary', 'status', 'clientInfo', 'createdAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'id', 'ownerId', 'eventType', 'summary', 'status', 'clientInfo', 'createdAt'
+          ]) &&
+          incoming().id == eventId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(eventId);
+      }
+
+      // 7. Custom 3D Character Costumes Subcollection
+      match /costumes/{costumeId} {
+        allow get: if isValidId(userId) && isValidId(costumeId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && (
+          (request.auth.uid == userId && resource.data.ownerId == request.auth.uid) ||
+          isAdmin()
+        );
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(costumeId) &&
+          isValidCharacterCostume(incoming(), userId) &&
+          incoming().keys().hasAll([
+            'id', 'ownerId', 'name', 'baseArchetype', 'templateId', 'outfitStyle',
+            'headwear', 'eyewear', 'suitColor', 'shirtColor', 'accentColor',
+            'skinColor', 'hairColor', 'badgeText', 'photoMode', 'photoRefId',
+            'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'id', 'ownerId', 'name', 'baseArchetype', 'templateId', 'outfitStyle',
+            'headwear', 'eyewear', 'suitColor', 'shirtColor', 'accentColor',
+            'skinColor', 'hairColor', 'badgeText', 'photoMode', 'photoRefId',
+            'createdAt', 'updatedAt'
+          ]) &&
+          incoming().id == costumeId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          parentUserActive(userId);
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(costumeId) &&
+          isValidCharacterCostume(incoming(), userId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'baseArchetype', 'templateId', 'outfitStyle',
+              'headwear', 'eyewear', 'suitColor', 'shirtColor', 'accentColor',
+              'skinColor', 'hairColor', 'badgeText', 'photoMode', 'photoRefId', 'updatedAt'
+            ])) ||
+            (
+              isOwner(userId) &&
+              parentUserActive(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'baseArchetype', 'templateId', 'outfitStyle',
+                'headwear', 'eyewear', 'suitColor', 'shirtColor', 'accentColor',
+                'skinColor', 'hairColor', 'badgeText', 'photoMode', 'photoRefId', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isValidId(userId) && isValidId(costumeId) && (
+          isAdmin() || (isOwner(userId) && parentUserActive(userId))
+        );
+      }
+    }
+  }
+}

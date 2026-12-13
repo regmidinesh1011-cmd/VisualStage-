@@ -1,0 +1,634 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated VisualStage creator account, profile identity, studio defaults, role assignment, and security settings.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 280
+        },
+        "youtubeHandle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "avatarUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "^(preset:(crimson|cobalt|emerald|amber|slate)|https://[^\\s]+)$"
+        },
+        "defaultCharacter": {
+          "type": "string",
+          "enum": ["alex", "nova", "orion", "vega"]
+        },
+        "defaultVoice": {
+          "type": "string",
+          "enum": ["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]
+        },
+        "role": {
+          "type": "string",
+          "enum": ["creator", "admin"]
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["google", "password"]
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "locked"]
+        },
+        "securityTier": {
+          "type": "string",
+          "enum": ["standard", "strict"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "role",
+        "authProvider",
+        "accountStatus",
+        "securityTier",
+        "createdAt",
+        "updatedAt",
+        "lastLoginAt"
+      ]
+    },
+    "AdminRegistry": {
+      "title": "AdminRegistry",
+      "description": "Trusted administrator lookup registry mapped by Firebase UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "CreatorSkill": {
+      "title": "CreatorSkill",
+      "description": "Reusable YouTube 3D video production skill owned by a creator and organized in the Library.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "channelTag": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "pinned", "archived"]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "hookFormula": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "pacing": {
+          "type": "string",
+          "enum": ["fast", "measured", "cinematic"]
+        },
+        "citationDensity": {
+          "type": "string",
+          "enum": ["high", "balanced", "minimal"]
+        },
+        "defaultLayout": {
+          "type": "string",
+          "enum": ["split_screen", "pip_host", "broll_cutaway", "stage_focus"]
+        },
+        "characterArchetype": {
+          "type": "string",
+          "enum": ["alex", "nova", "orion", "vega"]
+        },
+        "voiceName": {
+          "type": "string",
+          "enum": ["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]
+        },
+        "voiceStyle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "visualAccent": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "isCustom": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "category",
+        "description",
+        "hookFormula",
+        "pacing",
+        "citationDensity",
+        "defaultLayout",
+        "characterArchetype",
+        "voiceName",
+        "voiceStyle",
+        "visualAccent",
+        "isCustom",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChannelAnalysisRecord": {
+      "title": "ChannelAnalysisRecord",
+      "description": "Saved YouTube channel analysis snapshot reopenable from the VisualStage Library.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelInput": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "channelName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "niche": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "audienceProfile": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 600
+        },
+        "contentStrengths": {
+          "type": "array"
+        },
+        "retentionOpportunities": {
+          "type": "array"
+        },
+        "contentGaps": {
+          "type": "array"
+        },
+        "suggestedTitles": {
+          "type": "array"
+        },
+        "topicUpdates": {
+          "type": "array"
+        },
+        "sources": {
+          "type": "array"
+        },
+        "recommendedSkillId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recommendationReason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "sourceCount": {
+          "type": "integer"
+        },
+        "updateCount": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "pinned", "archived"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "channelInput",
+        "channelName",
+        "topic",
+        "niche",
+        "audienceProfile",
+        "recommendedSkillId",
+        "recommendationReason",
+        "sourceCount",
+        "updateCount",
+        "createdAt"
+      ]
+    },
+    "VideoProductionRecord": {
+      "title": "VideoProductionRecord",
+      "description": "Compact metadata record of a 3D video production created in VisualStage.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "videoTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "skillId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "skillName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "characterArchetype": {
+          "type": "string",
+          "enum": ["alex", "nova", "orion", "vega"]
+        },
+        "voiceName": {
+          "type": "string",
+          "enum": ["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]
+        },
+        "sceneCount": {
+          "type": "integer"
+        },
+        "sourceCount": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "exported"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "channelName",
+        "topic",
+        "videoTitle",
+        "skillId",
+        "skillName",
+        "characterArchetype",
+        "voiceName",
+        "sceneCount",
+        "sourceCount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SecurityEvent": {
+      "title": "SecurityEvent",
+      "description": "Immutable account security activity entry logged for user visibility and auditing.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "sign_in",
+            "sign_up",
+            "sign_out",
+            "session_verified",
+            "password_reset",
+            "skill_saved",
+            "security_setting_updated",
+            "api_guarded_action"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["verified", "warning", "blocked"]
+        },
+        "clientInfo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "eventType",
+        "summary",
+        "status",
+        "clientInfo",
+        "createdAt"
+      ]
+    },
+    "CharacterCostume": {
+      "title": "CharacterCostume",
+      "description": "Customizable 3D talking character costume preset with outfit geometry, colors, accessories, and optional local photo texture reference.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "baseArchetype": {
+          "type": "string",
+          "enum": ["alex", "nova", "orion", "vega"]
+        },
+        "templateId": {
+          "type": "string",
+          "enum": [
+            "broadcast_suit",
+            "sports_jersey",
+            "tech_hoodie",
+            "cyber_armor",
+            "field_jacket",
+            "stage_tux",
+            "custom_photo"
+          ]
+        },
+        "outfitStyle": {
+          "type": "string",
+          "enum": ["suit", "jersey", "hoodie", "armor", "jacket"]
+        },
+        "headwear": {
+          "type": "string",
+          "enum": ["none", "headset", "cap", "crown_band", "cyber_visor"]
+        },
+        "eyewear": {
+          "type": "string",
+          "enum": ["none", "glasses", "shades", "visor"]
+        },
+        "suitColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "shirtColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "accentColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "skinColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "hairColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "badgeText": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 24
+        },
+        "photoMode": {
+          "type": "string",
+          "enum": ["none", "face", "badge", "both"]
+        },
+        "photoRefId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "baseArchetype",
+        "templateId",
+        "outfitStyle",
+        "headwear",
+        "eyewear",
+        "suitColor",
+        "shirtColor",
+        "accentColor",
+        "skinColor",
+        "hairColor",
+        "badgeText",
+        "photoMode",
+        "photoRefId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated user profile, bio, YouTube handle, avatar, studio defaults, role, and security preferences."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRegistry" },
+      "description": "Trusted administrator access lookup table."
+    },
+    "/users/{userId}/skills/{skillId}": {
+      "schema": { "$ref": "#/entities/CreatorSkill" },
+      "description": "User-authored custom 3D production skills saved in the Project Library."
+    },
+    "/users/{userId}/analyses/{analysisId}": {
+      "schema": { "$ref": "#/entities/ChannelAnalysisRecord" },
+      "description": "Saved reopenable YouTube channel analysis snapshots in the Project Library."
+    },
+    "/users/{userId}/productions/{productionId}": {
+      "schema": { "$ref": "#/entities/VideoProductionRecord" },
+      "description": "Saved 3D video production metadata."
+    },
+    "/users/{userId}/costumes/{costumeId}": {
+      "schema": { "$ref": "#/entities/CharacterCostume" },
+      "description": "Custom 3D talking AI character costumes and template configurations."
+    },
+    "/users/{userId}/securityEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/SecurityEvent" },
+      "description": "Immutable security and session activity log per user."
+    }
+  }
+}

@@ -1,19 +1,121 @@
 @import "tailwindcss";
 
 @layer base {
-  :root {
+  :root,
+  html[data-theme="default"] {
     --font-display: 'Outfit', system-ui, sans-serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+    --vs-canvas: #0b0e14;
+    --vs-header: rgba(11, 14, 20, 0.95);
+    --vs-surface: #121722;
+    --vs-surface-soft: rgba(18, 23, 34, 0.85);
+    --vs-surface-selected: #151c2b;
+    --vs-inset: rgba(9, 13, 22, 0.78);
+    --vs-inset-solid: #090d16;
+    --vs-elevated: #1e293b;
+    --vs-elevated-hover: #334155;
+    --vs-border: #1e293b;
+    --vs-border-strong: #334155;
+    --vs-text: #ffffff;
+    --vs-text-secondary: #cbd5e1;
+    --vs-text-muted: #94a3b8;
+    --vs-text-subtle: #64748b;
+    --vs-contrast-bg: #f1f5f9;
+    --vs-contrast-hover: #ffffff;
+    --vs-contrast-text: #020617;
+    --vs-alert-error-bg: rgba(69, 10, 10, 0.45);
+    --vs-alert-error-border: rgba(239, 68, 68, 0.42);
+    --vs-alert-error-text: #fecaca;
+    --vs-alert-success-bg: rgba(2, 44, 34, 0.4);
+    --vs-alert-success-border: rgba(16, 185, 129, 0.42);
+    --vs-alert-success-text: #a7f3d0;
+    --vs-accent-emerald: #34d399;
+    --vs-accent-amber: #fbbf24;
+    --vs-accent-sky: #38bdf8;
+    --vs-accent-red: #f87171;
+    --vs-scrollbar-track: #0b0e14;
+    --vs-scrollbar-thumb: rgba(148, 163, 184, 0.25);
+    --vs-scrollbar-thumb-hover: rgba(148, 163, 184, 0.45);
+  }
+
+  html[data-theme="dark"] {
+    --vs-canvas: #020306;
+    --vs-header: rgba(2, 3, 6, 0.96);
+    --vs-surface: #080b11;
+    --vs-surface-soft: rgba(8, 11, 17, 0.9);
+    --vs-surface-selected: #0e131d;
+    --vs-inset: #04060a;
+    --vs-inset-solid: #04060a;
+    --vs-elevated: #141923;
+    --vs-elevated-hover: #212938;
+    --vs-border: #171d28;
+    --vs-border-strong: #273042;
+    --vs-text: #ffffff;
+    --vs-text-secondary: #d1d5db;
+    --vs-text-muted: #8b95a5;
+    --vs-text-subtle: #64748b;
+    --vs-contrast-bg: #f8fafc;
+    --vs-contrast-hover: #ffffff;
+    --vs-contrast-text: #020617;
+    --vs-alert-error-bg: rgba(69, 10, 10, 0.55);
+    --vs-alert-error-border: rgba(239, 68, 68, 0.45);
+    --vs-alert-error-text: #fecaca;
+    --vs-alert-success-bg: rgba(2, 44, 34, 0.5);
+    --vs-alert-success-border: rgba(16, 185, 129, 0.45);
+    --vs-alert-success-text: #a7f3d0;
+    --vs-accent-emerald: #34d399;
+    --vs-accent-amber: #fbbf24;
+    --vs-accent-sky: #38bdf8;
+    --vs-accent-red: #f87171;
+    --vs-scrollbar-track: #020306;
+    --vs-scrollbar-thumb: rgba(148, 163, 184, 0.22);
+    --vs-scrollbar-thumb-hover: rgba(148, 163, 184, 0.42);
+  }
+
+  html[data-theme="light"] {
+    --vs-canvas: #f1f5f9;
+    --vs-header: rgba(255, 255, 255, 0.94);
+    --vs-surface: #ffffff;
+    --vs-surface-soft: rgba(255, 255, 255, 0.92);
+    --vs-surface-selected: #fef2f2;
+    --vs-inset: #f8fafc;
+    --vs-inset-solid: #f8fafc;
+    --vs-elevated: #e2e8f0;
+    --vs-elevated-hover: #cbd5e1;
+    --vs-border: #e2e8f0;
+    --vs-border-strong: #cbd5e1;
+    --vs-text: #0f172a;
+    --vs-text-secondary: #334155;
+    --vs-text-muted: #475569;
+    --vs-text-subtle: #64748b;
+    --vs-contrast-bg: #0f172a;
+    --vs-contrast-hover: #1e293b;
+    --vs-contrast-text: #ffffff;
+    --vs-alert-error-bg: #fef2f2;
+    --vs-alert-error-border: #fecaca;
+    --vs-alert-error-text: #991b1b;
+    --vs-alert-success-bg: #ecfdf5;
+    --vs-alert-success-border: #a7f3d0;
+    --vs-alert-success-text: #065f46;
+    --vs-accent-emerald: #047857;
+    --vs-accent-amber: #b45309;
+    --vs-accent-sky: #0369a1;
+    --vs-accent-red: #dc2626;
+    --vs-scrollbar-track: #e2e8f0;
+    --vs-scrollbar-thumb: rgba(71, 85, 105, 0.3);
+    --vs-scrollbar-thumb-hover: rgba(51, 65, 85, 0.5);
   }
 
   html,
   body {
-    background-color: #0b0e14;
-    color: #f1f5f9;
+    background-color: var(--vs-canvas);
+    color: var(--vs-text-secondary);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    transition: background-color 150ms ease, color 150ms ease;
   }
 
   h1, h2, h3, .font-display {
@@ -26,6 +128,133 @@
   }
 }
 
+/* Theme-Aware Semantic Tokens (@utility supports hover:, focus:, etc. in Tailwind v4) */
+@utility vs-canvas {
+  background-color: var(--vs-canvas);
+  color: var(--vs-text-secondary);
+}
+
+@utility vs-header {
+  background-color: var(--vs-header);
+  border-color: var(--vs-border);
+}
+
+@utility vs-surface {
+  background-color: var(--vs-surface);
+  border-color: var(--vs-border);
+}
+
+@utility vs-surface-soft {
+  background-color: var(--vs-surface-soft);
+  border-color: var(--vs-border);
+}
+
+@utility vs-surface-selected {
+  background-color: var(--vs-surface-selected);
+}
+
+@utility vs-inset {
+  background-color: var(--vs-inset);
+  border-color: var(--vs-border);
+}
+
+@utility vs-inset-solid {
+  background-color: var(--vs-inset-solid);
+  border-color: var(--vs-border);
+}
+
+@utility vs-elevated {
+  background-color: var(--vs-elevated);
+  border-color: var(--vs-border-strong);
+  color: var(--vs-text);
+  &:hover {
+    background-color: var(--vs-elevated-hover);
+  }
+}
+
+@utility vs-input {
+  background-color: var(--vs-inset);
+  border-color: var(--vs-border-strong);
+  color: var(--vs-text);
+  &::placeholder {
+    color: var(--vs-text-subtle);
+  }
+}
+
+select.vs-input {
+  background-color: var(--vs-inset-solid);
+  color: var(--vs-text);
+}
+
+select.vs-input option {
+  background-color: var(--vs-surface);
+  color: var(--vs-text);
+}
+
+@utility vs-btn-contrast {
+  background-color: var(--vs-contrast-bg);
+  color: var(--vs-contrast-text);
+  &:hover {
+    background-color: var(--vs-contrast-hover);
+  }
+}
+
+@utility vs-border {
+  border-color: var(--vs-border);
+}
+
+@utility vs-border-strong {
+  border-color: var(--vs-border-strong);
+}
+
+.vs-divide > :not(:last-child) {
+  border-color: var(--vs-border);
+}
+
+@utility vs-text {
+  color: var(--vs-text);
+}
+
+@utility vs-text-secondary {
+  color: var(--vs-text-secondary);
+}
+
+@utility vs-text-muted {
+  color: var(--vs-text-muted);
+}
+
+@utility vs-text-subtle {
+  color: var(--vs-text-subtle);
+}
+
+@utility vs-alert-error {
+  background-color: var(--vs-alert-error-bg);
+  border-color: var(--vs-alert-error-border);
+  color: var(--vs-alert-error-text);
+}
+
+@utility vs-alert-success {
+  background-color: var(--vs-alert-success-bg);
+  border-color: var(--vs-alert-success-border);
+  color: var(--vs-alert-success-text);
+}
+
+@utility vs-accent-emerald {
+  color: var(--vs-accent-emerald);
+}
+
+@utility vs-accent-amber {
+  color: var(--vs-accent-amber);
+}
+
+@utility vs-accent-sky {
+  color: var(--vs-accent-sky);
+}
+
+@utility vs-accent-red {
+  color: var(--vs-accent-red);
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
@@ -33,14 +262,129 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b0e14;
+  background: var(--vs-scrollbar-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
+  background: var(--vs-scrollbar-thumb);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.45);
+  background: var(--vs-scrollbar-thumb-hover);
 }
+
+/* Miniature Visual Transition Preview Animations (Compositor-only transform & opacity) */
+@keyframes vsTransFadeOut {
+  0%, 15% { opacity: 1; }
+  45%, 55% { opacity: 0.08; }
+  85%, 100% { opacity: 1; }
+}
+
+@keyframes vsTransCrossfadeIn {
+  0%, 15% { opacity: 0; }
+  50%, 80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes vsTransSlideLeft {
+  0%, 12% { transform: translateX(100%); }
+  55%, 82% { transform: translateX(0%); }
+  100% { transform: translateX(100%); }
+}
+
+@keyframes vsTransSlideRight {
+  0%, 12% { transform: translateX(-100%); }
+  55%, 82% { transform: translateX(0%); }
+  100% { transform: translateX(-100%); }
+}
+
+@keyframes vsTransWipeUp {
+  0%, 12% { transform: translateY(100%); }
+  55%, 82% { transform: translateY(0%); }
+  100% { transform: translateY(100%); }
+}
+
+@keyframes vsTransZoomIn {
+  0%, 12% { transform: scale(0.45); opacity: 0.25; }
+  55%, 82% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(0.45); opacity: 0.25; }
+}
+
+@keyframes vsGlowPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.65), 0 0 14px rgba(239, 68, 68, 0.42);
+  }
+  50% {
+    box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.9), 0 0 22px rgba(239, 68, 68, 0.68);
+  }
+}
+
+.vs-transition-badge {
+  transition:
+    transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease,
+    background-color 180ms ease,
+    box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: center center;
+}
+
+.vs-transition-badge:hover,
+.vs-transition-badge:focus-visible {
+  transform: scale(1.06);
+  z-index: 10;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.48), 0 4px 14px -2px rgba(245, 158, 11, 0.3);
+}
+
+.vs-transition-badge-selected {
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.38), 0 0 14px rgba(245, 158, 11, 0.26);
+}
+
+.vs-transition-badge-selected:hover,
+.vs-transition-badge-selected:focus-visible {
+  transform: scale(1.07);
+  z-index: 10;
+  box-shadow: 0 0 0 1.5px rgba(251, 191, 36, 0.72), 0 0 18px rgba(245, 158, 11, 0.42);
+}
+
+.vs-transition-badge-live {
+  transform: scale(1.05);
+  z-index: 15;
+  box-shadow: 0 0 0 1.5px rgba(239, 68, 68, 0.75), 0 0 18px rgba(239, 68, 68, 0.5);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vs-anim-fade {
+    animation: vsTransFadeOut 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+  .vs-anim-crossfade {
+    animation: vsTransCrossfadeIn 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+  .vs-anim-slide-left {
+    animation: vsTransSlideLeft 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+  .vs-anim-slide-right {
+    animation: vsTransSlideRight 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+  .vs-anim-wipe-up {
+    animation: vsTransWipeUp 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+  .vs-anim-zoom-in {
+    animation: vsTransZoomIn 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+  .vs-transition-badge-live {
+    animation: vsGlowPulse 1.1s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vs-transition-badge:hover,
+  .vs-transition-badge:focus-visible,
+  .vs-transition-badge-selected:hover,
+  .vs-transition-badge-selected:focus-visible,
+  .vs-transition-badge-live {
+    transform: none;
+  }
+}
+
+

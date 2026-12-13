@@ -8,10 +8,52 @@ export type SceneLayoutMode = 'split_screen' | 'pip_host' | 'broll_cutaway' | 's
 
 export type CameraPreset = 'medium' | 'closeup' | 'wide' | 'over_shoulder';
 
+export type LibraryItemStatus = 'active' | 'pinned' | 'archived';
+
+export type AppTheme = 'dark' | 'default' | 'light';
+
+export type CostumeTemplateId =
+  | 'broadcast_suit'
+  | 'sports_jersey'
+  | 'tech_hoodie'
+  | 'cyber_armor'
+  | 'field_jacket'
+  | 'stage_tux'
+  | 'custom_photo';
+
+export type CostumeOutfitStyle = 'suit' | 'jersey' | 'hoodie' | 'armor' | 'jacket';
+export type CostumeHeadwear = 'none' | 'headset' | 'cap' | 'crown_band' | 'cyber_visor';
+export type CostumeEyewear = 'none' | 'glasses' | 'shades' | 'visor';
+export type CostumePhotoMode = 'none' | 'face' | 'badge' | 'both';
+
+export interface CharacterCostume {
+  id: string;
+  ownerId?: string;
+  name: string;
+  baseArchetype: CharacterArchetype;
+  templateId: CostumeTemplateId;
+  outfitStyle: CostumeOutfitStyle;
+  headwear: CostumeHeadwear;
+  eyewear: CostumeEyewear;
+  suitColor: string;
+  shirtColor: string;
+  accentColor: string;
+  skinColor: string;
+  hairColor: string;
+  badgeText: string;
+  photoMode: CostumePhotoMode;
+  photoRefId: string;
+  isBuiltIn?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface ProductionSkill {
   id: string;
   name: string;
   category: string;
+  channelTag?: string;
+  status?: LibraryItemStatus;
   description: string;
   hookFormula: string;
   pacing: 'fast' | 'measured' | 'cinematic';
@@ -66,6 +108,33 @@ export interface InternetVideoClip {
   attribution: string;
 }
 
+export type SubtitlePlacement = 'top' | 'middle' | 'bottom';
+export type SubtitleAlignment = 'left' | 'center' | 'right';
+export type SubtitleFontFamily = 'sans' | 'display' | 'mono';
+
+export interface SubtitleStyle {
+  enabled: boolean;
+  karaokeEnabled: boolean;
+  baseColor: string;
+  activeWordColor: string;
+  outlineColor: string;
+  outlineWidth: number;
+  boxOpacity: number;
+  fontSize: number;
+  fontFamily: SubtitleFontFamily;
+  placement: SubtitlePlacement;
+  alignment: SubtitleAlignment;
+}
+
+export type SceneTransitionStyle =
+  | 'cut'
+  | 'fade'
+  | 'crossfade'
+  | 'slide_left'
+  | 'slide_right'
+  | 'wipe_up'
+  | 'zoom_in';
+
 export interface StoryboardScene {
   id: string;
   title: string;
@@ -82,6 +151,24 @@ export interface StoryboardScene {
   selectedClipId: string | null;
   audioBase64?: string;
   audioDurationSec?: number;
+  transitionDelaySec?: number;
+  transitionStyle?: SceneTransitionStyle;
+  transitionDurationSec?: number;
+  subtitleStyle?: SubtitleStyle;
+}
+
+export type BackgroundMusicTrackId =
+  | 'none'
+  | 'ambient_horizon'
+  | 'tech_pulse'
+  | 'breaking_tension'
+  | 'warm_acoustic'
+  | 'epic_rise';
+
+export interface BackgroundMusicSettings {
+  trackId: BackgroundMusicTrackId;
+  volume: number;
+  duckingLevel: number;
 }
 
 export interface VideoProduction {
@@ -93,11 +180,13 @@ export interface VideoProduction {
   skillId: string;
   skillName: string;
   characterArchetype: CharacterArchetype;
+  costumeId?: string;
   voiceName: VoicePersona;
   voiceStyle: string;
   sources: GroundedSource[];
   updates: TopicUpdate[];
   scenes: StoryboardScene[];
+  backgroundMusic?: BackgroundMusicSettings;
   createdAt: string;
 }
 
@@ -112,3 +201,87 @@ export interface ExportedReel {
   blobUrl: string;
   createdAt: string;
 }
+
+export type UserRole = 'creator' | 'admin';
+export type AccountStatus = 'active' | 'locked';
+export type SecurityTier = 'standard' | 'strict';
+export type AuthProviderKind = 'google' | 'password';
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  email: string;
+  bio: string;
+  youtubeHandle: string;
+  avatarUrl: string;
+  defaultCharacter: CharacterArchetype;
+  defaultVoice: VoicePersona;
+  role: UserRole;
+  authProvider: AuthProviderKind;
+  accountStatus: AccountStatus;
+  securityTier: SecurityTier;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt: string;
+}
+
+export type SecurityEventType =
+  | 'sign_in'
+  | 'sign_up'
+  | 'sign_out'
+  | 'session_verified'
+  | 'password_reset'
+  | 'skill_saved'
+  | 'security_setting_updated'
+  | 'api_guarded_action';
+
+export interface SecurityEvent {
+  id: string;
+  ownerId: string;
+  eventType: SecurityEventType;
+  summary: string;
+  status: 'verified' | 'warning' | 'blocked';
+  clientInfo: string;
+  createdAt: string;
+}
+
+export interface ChannelAnalysisRecord {
+  id: string;
+  ownerId: string;
+  channelInput: string;
+  channelName: string;
+  topic: string;
+  niche: string;
+  audienceProfile: string;
+  contentStrengths: string[];
+  retentionOpportunities: string[];
+  contentGaps: string[];
+  suggestedTitles: Array<{ title: string; angle: string }>;
+  topicUpdates: TopicUpdate[];
+  sources: GroundedSource[];
+  recommendedSkillId: string;
+  recommendationReason: string;
+  sourceCount: number;
+  updateCount: number;
+  status: LibraryItemStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VideoProductionRecord {
+  id: string;
+  ownerId: string;
+  channelName: string;
+  topic: string;
+  videoTitle: string;
+  skillId: string;
+  skillName: string;
+  characterArchetype: CharacterArchetype;
+  voiceName: VoicePersona;
+  sceneCount: number;
+  sourceCount: number;
+  status: 'draft' | 'exported';
+  createdAt: string;
+  updatedAt: string;
+}
+

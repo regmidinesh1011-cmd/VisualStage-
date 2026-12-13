@@ -15,11 +15,11 @@ function formatBytes(bytes: number): string {
 export const ExportedReelsView: React.FC<ExportedReelsViewProps> = ({ reels, onGoToStudio }) => {
   if (reels.length === 0) {
     return (
-      <div className="rounded-xl border border-slate-800 bg-[#121722] p-12 text-center space-y-4">
-        <Film className="w-9 h-9 text-slate-500 mx-auto" />
+      <div className="rounded-xl border vs-surface p-12 text-center space-y-4 shadow-xs">
+        <Film className="w-9 h-9 vs-text-subtle mx-auto" />
         <div className="space-y-1">
-          <h2 className="text-lg font-semibold text-white">No exported videos yet</h2>
-          <p className="text-sm text-slate-400 max-w-md mx-auto">
+          <h2 className="text-lg font-semibold vs-text">No exported videos yet</h2>
+          <p className="text-sm vs-text-muted max-w-md mx-auto">
             Generate a storyboard in the 3D Video Studio and click Render & Export Video to capture
             your 3D character, internet video clips, voiceover, and source overlays as a .webm file.
           </p>
@@ -38,8 +38,8 @@ export const ExportedReelsView: React.FC<ExportedReelsViewProps> = ({ reels, onG
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-white tracking-tight">Exported Videos</h1>
-        <p className="text-sm text-slate-400 mt-1">
+        <h1 className="text-2xl font-bold vs-text tracking-tight">Exported Videos</h1>
+        <p className="text-sm vs-text-muted mt-1">
           Rendered 16:9 composite videos with 3D presenter lip-sync, Gemini voiceover, grounded
           sources, and internet B-roll footage.
         </p>
@@ -49,13 +49,13 @@ export const ExportedReelsView: React.FC<ExportedReelsViewProps> = ({ reels, onG
         {reels.map((reel) => (
           <div
             key={reel.id}
-            className="rounded-xl border border-slate-800 bg-[#121722] overflow-hidden"
+            className="rounded-xl border vs-surface overflow-hidden shadow-xs"
           >
             <video src={reel.blobUrl} controls className="w-full aspect-video bg-black" />
             <div className="p-5 flex items-center justify-between gap-4">
               <div className="min-w-0">
-                <h3 className="text-base font-semibold text-white truncate">{reel.title}</h3>
-                <div className="text-xs text-slate-400 mt-1 tabular-nums">
+                <h3 className="text-base font-semibold vs-text truncate">{reel.title}</h3>
+                <div className="text-xs vs-text-muted mt-1 tabular-nums">
                   {reel.channelName} · {reel.skillName} · {reel.durationSec}s ·{' '}
                   {formatBytes(reel.fileSizeBytes)}
                 </div>

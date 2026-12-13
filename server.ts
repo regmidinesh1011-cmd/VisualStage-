@@ -1,14 +1,75 @@
 import 'dotenv/config';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth as getAdminAuth, type DecodedIdToken } from 'firebase-admin/auth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
+
+function getFirebaseProjectId(): string {
+  try {
+    const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (fs.existsSync(configPath)) {
+      const raw = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { projectId?: string };
+      if (raw.projectId && raw.projectId !== 'remixed-project-id') {
+        return raw.projectId;
+      }
+    }
+  } catch {
+    // ignore malformed config
+  }
+  return '';
+}
+
+const firebaseProjectId = getFirebaseProjectId();
+const adminApp = firebaseProjectId
+  ? getApps().length
+    ? getApp()
+    : initializeApp({ projectId: firebaseProjectId })
+  : null;
+
+interface AuthenticatedRequest extends Request {
+  authUser?: DecodedIdToken;
+}
+
+async function requireVerifiedAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) {
+  if (!adminApp) {
+    res.status(503).json({ error: 'Authentication service is not configured.' });
+    return;
+  }
+
+  const authHeader = req.headers.authorization || '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const token = match?.[1]?.trim();
+
+  if (!token) {
+    res.status(401).json({ error: 'Sign in required before calling studio endpoints.' });
+    return;
+  }
+
+  try {
+    const decoded = await getAdminAuth(adminApp).verifyIdToken(token);
+    if (!decoded.email_verified) {
+      res.status(403).json({ error: 'Verified email required to access VisualStage APIs.' });
+      return;
+    }
+    req.authUser = decoded;
+    next();
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired session token. Please sign in again.' });
+  }
+}
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -59,6 +120,9 @@ function isAllowedMediaUrl(rawUrl: string): boolean {
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       return false;
     }
+    if (parsed.username || parsed.password || parsed.port) {
+      return false;
+    }
     const host = parsed.hostname.toLowerCase();
     return ALLOWED_MEDIA_HOST_SUFFIXES.some(
       (suffix) => host === suffix || host.endsWith(`.${suffix}`)
@@ -66,6 +130,62 @@ function isAllowedMediaUrl(rawUrl: string): boolean {
   } catch {
     return false;
   }
+}
+
+async function fetchWithSafeRedirects(
+  initialUrl: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+  maxRedirects = 5
+): Promise<globalThis.Response> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!isAllowedMediaUrl(currentUrl)) {
+      throw new Error('Redirect target host is not allowlisted.');
+    }
+    const resp = await fetch(currentUrl, {
+      headers,
+      redirect: 'manual',
+      signal,
+    });
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers.get('location');
+      if (!location) {
+        return resp;
+      }
+      await resp.body?.cancel().catch(() => {});
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    return resp;
+  }
+  throw new Error('Too many upstream media redirects.');
+}
+
+function inferVideoContentType(rawUrl: string): string {
+  const lower = rawUrl.split('?')[0].toLowerCase();
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.ogv') || lower.endsWith('.ogg')) return 'video/ogg';
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  return 'video/mp4';
+}
+
+const VALID_BUILT_IN_SKILL_IDS = new Set([
+  'skill-sports-debate',
+  'skill-tech-breakdown',
+  'skill-visual-explainer',
+  'skill-growth-radar',
+  'skill-docu-essay',
+]);
+
+const VALID_SECTION_TYPES = new Set(['hook', 'update', 'analysis', 'evidence', 'outro']);
+const VALID_CHARACTER_MOODS = new Set(['explain', 'excited', 'analytical', 'breaking']);
+const VALID_LAYOUT_MODES = new Set(['split_screen', 'pip_host', 'broll_cutaway', 'stage_focus']);
+const VALID_CAMERA_PRESETS = new Set(['medium', 'closeup', 'wide', 'over_shoulder']);
+
+function normalizeEnum<T extends string>(val: unknown, allowed: Set<string>, fallback: T): T {
+  const str = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  return (allowed.has(str) ? str : fallback) as T;
 }
 
 function makeProxyUrl(rawUrl: string): string {
@@ -183,8 +303,10 @@ async function searchNasaVideos(query: string, limit: number): Promise<InternetV
     await Promise.all(
       items.map(async (item) => {
         if (!item.href) return;
+        const manifestUrl = item.href.replace(/^http:\/\//, 'https://');
+        if (!isAllowedMediaUrl(manifestUrl)) return;
         try {
-          const manifestRes = await fetch(item.href, { signal: AbortSignal.timeout(5000) });
+          const manifestRes = await fetch(manifestUrl, { signal: AbortSignal.timeout(5000) });
           if (!manifestRes.ok) return;
           const files = (await manifestRes.json()) as string[];
           const mp4Url =
@@ -536,17 +658,25 @@ function handleGeminiError(err: unknown, res: Response) {
 async function createApp() {
   const app = express();
   app.use(express.json({ limit: '12mb' }));
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ status: 'ok', service: 'visualstage-studio' });
+  });
 
   // 1. Analyze YouTube Channel & Fetch Live Sources + Updates
-  app.post('/api/youtube/analyze', async (req: Request, res: Response) => {
+  app.post('/api/youtube/analyze', requireVerifiedAuth, async (req: Request, res: Response) => {
     try {
-      const { channelInput, topic, focusGoal } = req.body as {
-        channelInput?: string;
-        topic?: string;
-        focusGoal?: string;
-      };
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const channelInput = typeof body.channelInput === 'string' ? body.channelInput.trim().slice(0, 160) : '';
+      const topic = typeof body.topic === 'string' ? body.topic.trim().slice(0, 200) : '';
+      const focusGoal = typeof body.focusGoal === 'string' ? body.focusGoal.trim().slice(0, 300) : '';
 
-      if (!channelInput?.trim() || !topic?.trim()) {
+      if (!channelInput || !topic) {
         res.status(400).json({ error: 'Please provide both a YouTube channel name/URL and a video topic.' });
         return;
       }
@@ -556,11 +686,14 @@ async function createApp() {
         return;
       }
 
-      const cacheKey = `${channelInput.trim().toLowerCase()}::${topic.trim().toLowerCase()}::${(focusGoal ?? '').trim().toLowerCase()}`;
+      const cacheKey = `${channelInput.toLowerCase()}::${topic.toLowerCase()}::${focusGoal.toLowerCase()}`;
       const cached = analysisCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
         res.json(cached.payload);
         return;
+      }
+      if (cached) {
+        analysisCache.delete(cacheKey);
       }
 
       // Fetch real-time web news & reference articles concurrently
@@ -569,12 +702,12 @@ async function createApp() {
       let sources: GroundedSource[] = [...webCtx.sources];
       let parsed: Record<string, unknown> | null = null;
 
-      // Try Gemini Google Search grounding first; if Search Grounding hits 429 quota, seamlessly use live RSS/Wiki + gemini-4-hydrogen
+      // Try Gemini Google Search grounding first; if Search Grounding hits 429/transient/parse failure, seamlessly fall back to live RSS/Wiki + structured Gemini
       try {
         const searchResp = await ai.models.generateContent({
           model: 'gemini-4-hydrogen',
-          contents: `Research the YouTube channel "${channelInput.trim()}" and search Google for the latest real-world updates on: "${topic.trim()}".
-Creator goal: ${focusGoal?.trim() || 'Maximize audience retention, authority with real sources, and visual storytelling'}.
+          contents: `Research the YouTube channel "${channelInput}" and search Google for the latest real-world updates on: "${topic}".
+Creator goal: ${focusGoal || 'Maximize audience retention, authority with real sources, and visual storytelling'}.
 
 Return ONLY valid JSON:
 {
@@ -611,7 +744,7 @@ Return ONLY valid JSON:
         for (const chunk of chunks) {
           const uri = chunk.web?.uri;
           const title = chunk.web?.title;
-          if (uri && !seenUrls.has(uri)) {
+          if (uri && (uri.startsWith('https://') || uri.startsWith('http://')) && !seenUrls.has(uri)) {
             seenUrls.add(uri);
             groundedSources.push({
               title: title || extractDomain(uri),
@@ -625,19 +758,20 @@ Return ONLY valid JSON:
         }
         parsed = extractJsonObject<Record<string, unknown>>(searchResp.text ?? '{}');
       } catch (searchErr) {
-        if (extractStatus(searchErr) !== 429) {
+        const errStatus = extractStatus(searchErr);
+        if (errStatus === 401 || errStatus === 403) {
           throw searchErr;
         }
         // Fallback: use live web context (Google News RSS + Wikipedia) with structured Gemini call
         const structuredResp = await generateWithRetryAndFallback((model) => ({
           model,
           contents: `Analyze this YouTube channel and synthesize live web updates into structured JSON for a 3D video production studio.
-Channel: ${channelInput.trim()}
-Topic: ${topic.trim()}
-Creator Goal: ${focusGoal?.trim() || 'Maximize audience retention, authority with real sources, and visual storytelling'}
+Channel: ${channelInput}
+Topic: ${topic}
+Creator Goal: ${focusGoal || 'Maximize audience retention, authority with real sources, and visual storytelling'}
 
 Live Web Headlines & Reference Articles:
-${webCtx.briefLines.join('\n') || `Topic focus: ${topic.trim()}`}
+${webCtx.briefLines.join('\n') || `Topic focus: ${topic}`}
 
 Available Production Skills (pick the best matching ID for recommendedSkillId):
 - "skill-sports-debate": Sports Debate & Player Legacy Breakdown
@@ -687,8 +821,9 @@ Available Production Skills (pick the best matching ID for recommendedSkillId):
         parsed = extractJsonObject<Record<string, unknown>>(structuredResp.text ?? '{}');
       }
 
+      const rawSkillId = typeof parsed?.recommendedSkillId === 'string' ? parsed.recommendedSkillId.trim() : '';
       const payload = {
-        channelName: String(parsed?.channelName || channelInput.trim()),
+        channelName: String(parsed?.channelName || channelInput),
         niche: String(parsed?.niche || 'YouTube Creator Channel'),
         audienceProfile: String(parsed?.audienceProfile || ''),
         contentStrengths: Array.isArray(parsed?.contentStrengths) ? parsed.contentStrengths : [],
@@ -697,13 +832,19 @@ Available Production Skills (pick the best matching ID for recommendedSkillId):
           : [],
         contentGaps: Array.isArray(parsed?.contentGaps) ? parsed.contentGaps : [],
         suggestedTitles: Array.isArray(parsed?.suggestedTitles) ? parsed.suggestedTitles : [],
-        recommendedSkillId: String(parsed?.recommendedSkillId || 'skill-tech-breakdown'),
+        recommendedSkillId: VALID_BUILT_IN_SKILL_IDS.has(rawSkillId)
+          ? rawSkillId
+          : 'skill-tech-breakdown',
         recommendationReason: String(parsed?.recommendationReason || ''),
         topicUpdates: Array.isArray(parsed?.topicUpdates) ? parsed.topicUpdates : [],
         sources: sources.slice(0, 10),
         analyzedAt: new Date().toISOString(),
       };
 
+      if (analysisCache.size >= 40) {
+        const oldestKey = analysisCache.keys().next().value;
+        if (oldestKey) analysisCache.delete(oldestKey);
+      }
       analysisCache.set(cacheKey, {
         expiresAt: Date.now() + 15 * 60 * 1000,
         payload,
@@ -716,14 +857,16 @@ Available Production Skills (pick the best matching ID for recommendedSkillId):
   });
 
   // 2. Search Internet Video Clips (Wikimedia Commons, NASA Video Library, Internet Archive)
-  app.post('/api/media/search-videos', async (req: Request, res: Response) => {
+  app.post('/api/media/search-videos', requireVerifiedAuth, async (req: Request, res: Response) => {
     try {
-      const { query, limit } = req.body as { query?: string; limit?: number };
-      if (!query?.trim()) {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const query = typeof body.query === 'string' ? body.query.trim().slice(0, 120) : '';
+      const limit = typeof body.limit === 'number' && Number.isFinite(body.limit) ? body.limit : 6;
+      if (!query) {
         res.status(400).json({ error: 'Search query is required.' });
         return;
       }
-      const clips = await searchInternetVideos(query.trim(), Math.min(Number(limit) || 6, 12));
+      const clips = await searchInternetVideos(query, Math.max(1, Math.min(Math.round(limit), 12)));
       res.json({ clips });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to search video clips';
@@ -739,6 +882,15 @@ Available Production Skills (pick the best matching ID for recommendedSkillId):
       return;
     }
 
+    const abortController = new AbortController();
+    const timeoutId = setTimeout(() => abortController.abort(), 25000);
+    const onClientClose = () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    };
+    res.on('close', onClientClose);
+
     try {
       const headers: Record<string, string> = {
         'User-Agent': 'VoxStageStudio/1.0 (https://aistudio.google.com)',
@@ -747,14 +899,17 @@ Available Production Skills (pick the best matching ID for recommendedSkillId):
         headers.Range = req.headers.range;
       }
 
-      const upstream = await fetch(rawUrl, {
+      const upstream = await fetchWithSafeRedirects(
+        rawUrl,
         headers,
-        redirect: 'follow',
-        signal: AbortSignal.timeout(25000),
-      });
+        abortController.signal
+      );
 
       if (!upstream.ok && upstream.status !== 206) {
-        res.status(upstream.status).json({ error: `Upstream returned ${upstream.status}` });
+        await upstream.body?.cancel().catch(() => {});
+        if (!res.headersSent) {
+          res.status(upstream.status).json({ error: `Upstream returned ${upstream.status}` });
+        }
         return;
       }
 
@@ -763,8 +918,14 @@ Available Production Skills (pick the best matching ID for recommendedSkillId):
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
       res.setHeader('Cache-Control', 'public, max-age=3600');
 
+      const upstreamType = upstream.headers.get('content-type') || '';
+      const resolvedContentType =
+        !upstreamType || upstreamType.toLowerCase().startsWith('application/octet-stream')
+          ? inferVideoContentType(rawUrl)
+          : upstreamType;
+      res.setHeader('Content-Type', resolvedContentType);
+
       const passthroughHeaders = [
-        'content-type',
         'content-length',
         'content-range',
         'accept-ranges',
@@ -775,48 +936,57 @@ Available Production Skills (pick the best matching ID for recommendedSkillId):
       }
 
       if (!upstream.body) {
+        clearTimeout(timeoutId);
         res.end();
         return;
       }
 
       const nodeStream = Readable.fromWeb(upstream.body as unknown as import('node:stream/web').ReadableStream);
-      req.on('close', () => {
-        nodeStream.destroy();
-      });
+      const cleanupStream = () => {
+        clearTimeout(timeoutId);
+        if (!res.writableEnded) {
+          nodeStream.destroy();
+        }
+      };
+      res.on('close', cleanupStream);
+      res.on('finish', () => clearTimeout(timeoutId));
       nodeStream.on('error', () => {
+        clearTimeout(timeoutId);
         if (!res.headersSent) res.status(502);
         res.end();
       });
       nodeStream.pipe(res);
     } catch (err) {
+      clearTimeout(timeoutId);
       const msg = err instanceof Error ? err.message : 'Proxy stream error';
-      if (!res.headersSent) {
+      if (!res.headersSent && !res.writableEnded) {
         res.status(502).json({ error: msg });
       }
     }
   });
 
   // 4. Generate Full Creative Storyboard + Auto-Fetch Internet Video Clips per Scene
-  app.post('/api/studio/generate-storyboard', async (req: Request, res: Response) => {
+  app.post('/api/studio/generate-storyboard', requireVerifiedAuth, async (req: Request, res: Response) => {
     try {
-      const { channelName, topic, skill, sources, updates } = req.body as {
-        channelName?: string;
-        topic?: string;
-        skill?: {
-          id: string;
-          name: string;
-          description: string;
-          hookFormula: string;
-          pacing: string;
-          citationDensity: string;
-          defaultLayout: string;
-          voiceStyle: string;
-        };
-        sources?: GroundedSource[];
-        updates?: Array<{ headline: string; summary: string; recencyLabel: string }>;
-      };
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const channelName = typeof body.channelName === 'string' ? body.channelName.trim().slice(0, 120) : '';
+      const topic = typeof body.topic === 'string' ? body.topic.trim().slice(0, 200) : '';
+      const skill = (body.skill && typeof body.skill === 'object' ? body.skill : null) as {
+        id: string;
+        name: string;
+        description: string;
+        hookFormula: string;
+        pacing: string;
+        citationDensity: string;
+        defaultLayout: string;
+        voiceStyle: string;
+      } | null;
+      const sources = Array.isArray(body.sources) ? (body.sources as GroundedSource[]).slice(0, 12) : undefined;
+      const updates = Array.isArray(body.updates)
+        ? (body.updates as Array<{ headline: string; summary: string; recencyLabel: string }>).slice(0, 10)
+        : undefined;
 
-      if (!topic?.trim() || !skill) {
+      if (!topic || !skill || typeof skill.name !== 'string') {
         res.status(400).json({ error: 'Topic and production skill are required.' });
         return;
       }
@@ -953,17 +1123,22 @@ Rules for each scene:
       }
 
       // Automatically fetch real internet video clips for every scene in parallel
+      const fallbackLayout = normalizeEnum(
+        skill.defaultLayout,
+        VALID_LAYOUT_MODES,
+        'split_screen'
+      );
       const enrichedScenes = await Promise.all(
         rawScenes.map(async (scene, idx) => {
           const clips = await searchInternetVideos(scene.videoSearchQuery, 4);
           return {
             id: `scene-${Date.now()}-${idx}`,
             title: scene.title || `Scene ${idx + 1}`,
-            sectionType: scene.sectionType || 'analysis',
+            sectionType: normalizeEnum(scene.sectionType, VALID_SECTION_TYPES, 'analysis'),
             narration: scene.narration || '',
-            characterMood: scene.characterMood || 'explain',
-            layoutMode: scene.layoutMode || 'split_screen',
-            cameraPreset: scene.cameraPreset || 'medium',
+            characterMood: normalizeEnum(scene.characterMood, VALID_CHARACTER_MOODS, 'explain'),
+            layoutMode: normalizeEnum(scene.layoutMode, VALID_LAYOUT_MODES, fallbackLayout),
+            cameraPreset: normalizeEnum(scene.cameraPreset, VALID_CAMERA_PRESETS, 'medium'),
             videoSearchQuery: scene.videoSearchQuery || topic.trim(),
             lowerThirdHeadline: scene.lowerThirdHeadline || scene.title,
             updateTicker: scene.updateTicker || '',
@@ -997,15 +1172,14 @@ Rules for each scene:
   });
 
   // 5. Generate Real Voiceover Audio using Gemini 3.8 TTS (with Retry & Cache)
-  app.post('/api/tts/speak', async (req: Request, res: Response) => {
+  app.post('/api/tts/speak', requireVerifiedAuth, async (req: Request, res: Response) => {
     try {
-      const { text, voiceName, style } = req.body as {
-        text?: string;
-        voiceName?: string;
-        style?: string;
-      };
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const text = typeof body.text === 'string' ? body.text.trim().slice(0, 1200) : '';
+      const voiceName = typeof body.voiceName === 'string' ? body.voiceName.trim() : '';
+      const style = typeof body.style === 'string' ? body.style.trim().slice(0, 200) : '';
 
-      if (!text?.trim()) {
+      if (!text) {
         res.status(400).json({ error: 'Text is required for voice generation.' });
         return;
       }
@@ -1016,9 +1190,9 @@ Rules for each scene:
       }
 
       const validVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'];
-      const chosenVoice = validVoices.includes(voiceName ?? '') ? voiceName! : 'Kore';
-      const chosenStyle = style?.trim() || 'Engaging, crisp YouTube creator narration';
-      const ttsKey = `${chosenVoice}::${chosenStyle}::${text.trim()}`;
+      const chosenVoice = validVoices.includes(voiceName) ? voiceName : 'Kore';
+      const chosenStyle = style || 'Engaging, crisp YouTube creator narration';
+      const ttsKey = `${chosenVoice}::${chosenStyle}::${text}`;
 
       const cachedAudio = ttsCache.get(ttsKey);
       if (cachedAudio) {
@@ -1036,7 +1210,7 @@ Rules for each scene:
             role: 'user',
             parts: [
               {
-                text: text.trim(),
+                text,
                 speechMetadata: {
                   style: chosenStyle,
                 },
@@ -1073,6 +1247,11 @@ Rules for each scene:
     } catch (err) {
       handleGeminiError(err, res);
     }
+  });
+
+  // Unknown /api/* JSON 404 guard
+  app.all('/api/*', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
   });
 
   // Vite dev middleware vs production static assets
