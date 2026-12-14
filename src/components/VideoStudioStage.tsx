@@ -21,12 +21,18 @@ import {
 } from '../audio/cinematicMusicEngine';
 import { BUILTIN_COSTUMES } from '../data/costumeTemplates';
 import { getAuthorizedHeaders } from '../firebase';
+import {
+  getMotionShortLabel,
+  getPresetShortLabel,
+  resolveSceneCameraMotion,
+} from '../lib/cameraMotion';
 import { formatErrorMessage } from '../lib/validation';
 import { ThreeCharacterStage } from '../three/CharacterStage';
 import type {
   AppTheme,
   BackgroundMusicSettings,
   BackgroundMusicTrackId,
+  CameraKeyframeConfig,
   CameraPreset,
   CharacterArchetype,
   CharacterCostume,
@@ -43,6 +49,7 @@ import {
   TRANSITION_EFFECTS,
 } from './AudioWaveformTimeline';
 import { BackgroundMusicDrawer } from './BackgroundMusicDrawer';
+import { CameraMotionDrawer } from './CameraMotionDrawer';
 import { CostumeWardrobePanel } from './CostumeWardrobePanel';
 import {
   DEFAULT_SUBTITLE_STYLE,
@@ -61,6 +68,7 @@ interface VideoStudioStageProps {
   onSelectScene: (index: number) => void;
   onUpdateScene: (index: number, patch: Partial<StoryboardScene>) => void;
   onApplySubtitleStyleToAll?: (style: SubtitleStyle) => void;
+  onApplyCameraMotionToAll?: (motion: CameraKeyframeConfig) => void;
   onUpdateBackgroundMusic?: (settings: BackgroundMusicSettings) => void;
   onChangeCharacter: (archetype: CharacterArchetype) => void;
   onSelectCostume: (costume: CharacterCostume) => void;
@@ -159,6 +167,7 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
   onSelectScene,
   onUpdateScene,
   onApplySubtitleStyleToAll,
+  onApplyCameraMotionToAll,
   onUpdateBackgroundMusic,
   onChangeCharacter,
   onSelectCostume,
@@ -196,6 +205,16 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
   const previewTokenRef = useRef(0);
   const speechLastActiveAtRef = useRef(0);
   const lastMeterEmitRef = useRef(0);
+  const audioClockRef = useRef<{
+    active: boolean;
+    startCtxTime: number;
+    startOffset: number;
+    ctx: AudioContext | null;
+  }>({ active: false, startCtxTime: 0, startOffset: 0, ctx: null });
+  const previewCameraSweepRef = useRef(false);
+  const previewCameraElapsedRef = useRef(0);
+  const lastSweepMeterRef = useRef(0);
+  const lastSyncedSceneIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -259,6 +278,7 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
   const [subtitleDrawerOpen, setSubtitleDrawerOpen] = useState(false);
   const [musicDrawerOpen, setMusicDrawerOpen] = useState(false);
+  const [cameraDrawerOpen, setCameraDrawerOpen] = useState(false);
   const [activeTransitionFromIndex, setActiveTransitionFromIndex] = useState<number | null>(null);
   const activeTransitionIdxRef = useRef<number | null>(null);
   const [previewingTrackId, setPreviewingTrackId] = useState<BackgroundMusicTrackId | null>(null);
@@ -268,6 +288,8 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
     DEFAULT_BACKGROUND_MUSIC
   );
   const [previewKaraokeActive, setPreviewKaraokeActive] = useState(false);
+  const [previewCameraSweep, setPreviewCameraSweep] = useState(false);
+  const [previewCameraProgress, setPreviewCameraProgress] = useState(0);
   const [previewCostume, setPreviewCostume] = useState<CharacterCostume | null>(null);
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
 
@@ -277,6 +299,7 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
       : 0;
   const activeScene = production.scenes[safeSceneIndex];
   const activeSubtitleStyle: SubtitleStyle = activeScene?.subtitleStyle ?? DEFAULT_SUBTITLE_STYLE;
+  const activeCameraMotion: CameraKeyframeConfig = resolveSceneCameraMotion(activeScene);
   const activeMusic: BackgroundMusicSettings =
     production.backgroundMusic ?? localMusicSettings;
   const activeMusicMeta = CINEMATIC_MUSIC_TRACKS.find((t) => t.id === activeMusic.trackId);
@@ -300,6 +323,7 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
   activeIdxRef.current = safeSceneIndex;
   accentRef.current = accentColor;
   previewKaraokeRef.current = previewKaraokeActive;
+  previewCameraSweepRef.current = previewCameraSweep;
   musicSettingsRef.current = activeMusic;
   simulatingDuckRef.current = simulatingSpeechDuck;
   musicDrawerOpenRef.current = musicDrawerOpen;
@@ -308,6 +332,21 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
   useEffect(() => {
     if (activeScene) {
       setClipQueryInput(activeScene.videoSearchQuery);
+      if (playbackModeRef.current === 'idle') {
+        sceneElapsedRef.current = 0;
+        previewCameraElapsedRef.current = 0;
+        setPreviewCameraSweep(false);
+        setPreviewCameraProgress(0);
+      }
+      if (
+        stageRef.current &&
+        lastSyncedSceneIdRef.current !== null &&
+        lastSyncedSceneIdRef.current !== activeScene.id
+      ) {
+        stageRef.current.triggerCameraGlide(0.65);
+        stageRef.current.setCameraTimelineProgress(0);
+      }
+      lastSyncedSceneIdRef.current = activeScene.id;
     }
   }, [activeScene?.id]);
 
@@ -359,6 +398,7 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
       archetype: effectiveCostume?.baseArchetype ?? production.characterArchetype,
       mood: activeScene.characterMood,
       cameraPreset: activeScene.cameraPreset,
+      cameraMotion: activeCameraMotion,
       accentColor,
       appTheme,
       costume: effectiveCostume,
@@ -368,6 +408,8 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
     production.characterArchetype,
     activeScene?.characterMood,
     activeScene?.cameraPreset,
+    activeScene?.cameraMotion,
+    activeScene?.sectionType,
     accentColor,
     appTheme,
     effectiveCostume,
@@ -380,6 +422,8 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
   useEffect(() => {
     failedClipIdsRef.current.clear();
     sceneElapsedRef.current = 0;
+    audioClockRef.current.active = false;
+    lastSyncedSceneIdRef.current = null;
     playbackAbortRef.current.aborted = true;
     transitionAnimRef.current.active = false;
     activeTransitionIdxRef.current = null;
@@ -400,6 +444,8 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
     }
     setPreviewingTrackId(null);
     setSimulatingSpeechDuck(false);
+    setPreviewCameraSweep(false);
+    setPreviewCameraProgress(0);
     setIsPlaying(false);
     setPlaybackMode('idle');
     setStatusMessage('');
@@ -504,11 +550,33 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
       }
 
       if (playbackModeRef.current !== 'idle') {
-        sceneElapsedRef.current += dt;
-      } else if (previewKaraokeRef.current) {
-        previewKaraokeElapsedRef.current += dt;
+        const clk = audioClockRef.current;
+        if (clk.active && clk.ctx && clk.ctx.state === 'running') {
+          const audioElapsed =
+            clk.startOffset + Math.max(0, clk.ctx.currentTime - clk.startCtxTime);
+          sceneElapsedRef.current = Math.max(sceneElapsedRef.current, audioElapsed);
+        } else {
+          sceneElapsedRef.current += dt;
+        }
+        const dur = Math.max(1.0, sceneDurationRef.current);
+        stageRef.current?.setCameraTimelineProgress(
+          Math.min(1, Math.max(0, sceneElapsedRef.current / dur))
+        );
       } else {
-        previewKaraokeElapsedRef.current = 0;
+        if (previewCameraSweepRef.current) {
+          previewCameraElapsedRef.current += dt;
+          const sweepProgress = (previewCameraElapsedRef.current % 3.5) / 3.5;
+          stageRef.current?.setCameraTimelineProgress(sweepProgress);
+          if (now - lastSweepMeterRef.current > 65) {
+            lastSweepMeterRef.current = now;
+            setPreviewCameraProgress(sweepProgress);
+          }
+        }
+        if (previewKaraokeRef.current) {
+          previewKaraokeElapsedRef.current += dt;
+        } else {
+          previewKaraokeElapsedRef.current = 0;
+        }
       }
 
       const prod = productionRef.current;
@@ -1094,6 +1162,9 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
     if (signal.aborted) return;
 
     const { ctx, analyser } = ensureAudioGraph();
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {});
+    }
     const arrayBuf = base64ToArrayBuffer(base64);
     const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
     onUpdateScene(index, { audioDurationSec: decoded.duration });
@@ -1101,6 +1172,10 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
     const safeOffset = Math.min(Math.max(0, startOffsetSec), Math.max(0, decoded.duration - 0.1));
     sceneElapsedRef.current = safeOffset;
     sceneDurationRef.current = decoded.duration;
+    stageRef.current?.setCameraTimelineProgress(
+      decoded.duration > 0 ? safeOffset / decoded.duration : 0,
+      startOffsetSec > 0
+    );
 
     // Ensure B-roll video plays smoothly
     if (brollVideoRef.current && brollVideoRef.current.paused) {
@@ -1120,6 +1195,7 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
       const checkStop = window.setInterval(() => {
         if (signal.aborted) {
           clearInterval(checkStop);
+          audioClockRef.current.active = false;
           try {
             src.stop();
           } catch {
@@ -1127,18 +1203,56 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
           }
           resolve();
         }
-      }, 100);
+      }, 60);
 
       src.onended = () => {
         clearInterval(checkStop);
+        audioClockRef.current.active = false;
         if (currentSourceNodeRef.current === src) {
           currentSourceNodeRef.current = null;
         }
         resolve();
       };
+      audioClockRef.current = {
+        active: true,
+        startCtxTime: ctx.currentTime,
+        startOffset: safeOffset,
+        ctx,
+      };
       src.start(0, safeOffset);
     });
   }
+
+  const syncSceneStageImmediate = (
+    targetIdx: number,
+    triggerGlide: boolean,
+    glideDurationSec = 0.75
+  ) => {
+    const nextScene = productionRef.current.scenes[targetIdx];
+    activeIdxRef.current = targetIdx;
+    sceneElapsedRef.current = 0;
+    audioClockRef.current.active = false;
+
+    if (nextScene) {
+      lastSyncedSceneIdRef.current = nextScene.id;
+      const estimatedDur =
+        nextScene.audioDurationSec ??
+        Math.max(2.5, (nextScene.narration.trim().split(/\s+/).filter(Boolean).length || 8) / 2.45);
+      sceneDurationRef.current = estimatedDur;
+
+      if (stageRef.current) {
+        stageRef.current.updateState({
+          mood: nextScene.characterMood,
+          cameraPreset: nextScene.cameraPreset,
+          cameraMotion: resolveSceneCameraMotion(nextScene),
+        });
+        if (triggerGlide) {
+          stageRef.current.triggerCameraGlide(glideDurationSec);
+        }
+        stageRef.current.setCameraTimelineProgress(0, !triggerGlide);
+      }
+    }
+  };
 
   const snapshotAndStartTransition = (fromIdx: number) => {
     const canvas = compositorCanvasRef.current;
@@ -1212,34 +1326,40 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
     }
 
     transitionAnimRef.current.active = false;
+    setPreviewCameraSweep(false);
+    syncSceneStageImmediate(fromIdx, false);
+    stageRef.current?.setCameraTimelineProgress(1, true);
     onSelectScene(fromIdx);
 
     previewTimerRef.current = window.setTimeout(() => {
       previewTimerRef.current = null;
       if (!mountedRef.current || previewTokenRef.current !== token) return;
 
-      snapshotAndStartTransition(fromIdx);
-      onSelectScene(toIdx);
-
       const fromScene = productionRef.current.scenes[fromIdx];
       const style: SceneTransitionStyle = fromScene?.transitionStyle ?? 'crossfade';
       const duration = Math.min(1.5, Math.max(0.2, fromScene?.transitionDurationSec ?? 0.55));
+
+      snapshotAndStartTransition(fromIdx);
+      syncSceneStageImmediate(toIdx, true, Math.max(0.6, duration));
+      onSelectScene(toIdx);
+
       const effectLabel =
         TRANSITION_EFFECTS.find((e) => e.id === style)?.label ?? 'Dissolve';
 
       setStatusMessage(
-        `Previewing ${effectLabel} transition (0${fromIdx + 1} → 0${toIdx + 1})...`
+        `Previewing ${effectLabel} + Camera Glide (${String(fromIdx + 1).padStart(2, '0')} → ${String(toIdx + 1).padStart(2, '0')})...`
       );
       previewClearTimerRef.current = window.setTimeout(() => {
         previewClearTimerRef.current = null;
         if (!mountedRef.current || previewTokenRef.current !== token) return;
         setStatusMessage('');
-      }, Math.round(duration * 1000) + 180);
-    }, 75);
+      }, Math.round(duration * 1000) + 280);
+    }, 85);
   };
 
   const stopPlayback = () => {
     playbackAbortRef.current.aborted = true;
+    audioClockRef.current.active = false;
     transitionAnimRef.current.active = false;
     activeTransitionIdxRef.current = null;
     setActiveTransitionFromIndex(null);
@@ -1269,6 +1389,8 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
     stopMusicTrack();
     setPreviewingTrackId(null);
     setSimulatingSpeechDuck(false);
+    setPreviewCameraSweep(false);
+    setPreviewCameraProgress(0);
     setIsPlaying(false);
     setPlaybackMode('idle');
     setStatusMessage('');
@@ -1282,10 +1404,13 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
     setErrorMessage('');
     setPreviewingTrackId(null);
     setSimulatingSpeechDuck(false);
+    setPreviewCameraSweep(false);
+    setPreviewKaraokeActive(false);
     const signal = { aborted: false };
     playbackAbortRef.current = signal;
     setIsPlaying(true);
     setPlaybackMode('scene');
+    syncSceneStageImmediate(safeSceneIndex, false);
     setStatusMessage(`Playing Scene ${safeSceneIndex + 1} with Gemini 3.8 voiceover...`);
     if (musicSettingsRef.current.trackId !== 'none') {
       startMusicTrack(musicSettingsRef.current.trackId);
@@ -1298,6 +1423,7 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
       }
     } finally {
       if (playbackAbortRef.current === signal) {
+        audioClockRef.current.active = false;
         stopMusicTrack();
         setIsPlaying(false);
         setPlaybackMode('idle');
@@ -1317,10 +1443,13 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
     setErrorMessage('');
     setPreviewingTrackId(null);
     setSimulatingSpeechDuck(false);
+    setPreviewCameraSweep(false);
+    setPreviewKaraokeActive(false);
     const signal = { aborted: false };
     playbackAbortRef.current = signal;
     setIsPlaying(true);
     setPlaybackMode('scene');
+    syncSceneStageImmediate(sceneIndex, false);
     setStatusMessage(`Auditioning Scene ${sceneIndex + 1} from ${offsetSec.toFixed(1)}s...`);
     if (musicSettingsRef.current.trackId !== 'none') {
       startMusicTrack(musicSettingsRef.current.trackId);
@@ -1333,6 +1462,7 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
       }
     } finally {
       if (playbackAbortRef.current === signal) {
+        audioClockRef.current.active = false;
         stopMusicTrack();
         setIsPlaying(false);
         setPlaybackMode('idle');
@@ -1349,6 +1479,8 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
     setErrorMessage('');
     setPreviewingTrackId(null);
     setSimulatingSpeechDuck(false);
+    setPreviewCameraSweep(false);
+    setPreviewKaraokeActive(false);
     const signal = { aborted: false };
     playbackAbortRef.current = signal;
     setIsPlaying(true);
@@ -1361,13 +1493,24 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
       for (let i = 0; i < production.scenes.length; i++) {
         if (signal.aborted) break;
         if (i > 0) {
+          // Ensure incoming scene voice is ready BEFORE capturing the outgoing transition frame
+          setStatusMessage(`Preparing Scene ${i + 1} of ${production.scenes.length}...`);
+          await ensureSceneVoice(i);
+          if (signal.aborted) break;
+
+          const prevScene = productionRef.current.scenes[i - 1];
+          const glideDur = Math.max(0.55, prevScene?.transitionDurationSec ?? 0.65);
           snapshotAndStartTransition(i - 1);
+          syncSceneStageImmediate(i, true, glideDur);
+          onSelectScene(i);
+          await sleepWithAbort(45, signal);
+        } else {
+          syncSceneStageImmediate(0, false);
+          onSelectScene(0);
+          await sleepWithAbort(45, signal);
         }
-        onSelectScene(i);
-        setStatusMessage(`Playing Scene ${i + 1} of ${production.scenes.length}...`);
-        // Small frame sync before starting scene audio
-        await sleepWithAbort(120, signal);
         if (signal.aborted) break;
+        setStatusMessage(`Playing Scene ${i + 1} of ${production.scenes.length}...`);
         await playSceneAudioAndWait(i, signal);
         if (!signal.aborted && i < production.scenes.length - 1) {
           const transitionMs = Math.round(
@@ -1385,6 +1528,7 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
       }
     } finally {
       if (playbackAbortRef.current === signal) {
+        audioClockRef.current.active = false;
         stopMusicTrack();
         setIsPlaying(false);
         setPlaybackMode('idle');
@@ -1412,6 +1556,8 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
     setErrorMessage('');
     setPreviewingTrackId(null);
     setSimulatingSpeechDuck(false);
+    setPreviewCameraSweep(false);
+    setPreviewKaraokeActive(false);
     const signal = { aborted: false };
     playbackAbortRef.current = signal;
     setIsPlaying(true);
@@ -1430,7 +1576,10 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
       }
       if (signal.aborted) return;
 
-      const { dest } = ensureAudioGraph();
+      const { ctx, dest } = ensureAudioGraph();
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
       if (musicSettingsRef.current.trackId !== 'none') {
         startMusicTrack(musicSettingsRef.current.trackId);
       }
@@ -1441,14 +1590,20 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
       ]);
 
       try {
-        const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
-          ? 'video/webm;codecs=vp9,opus'
-          : 'video/webm';
+        const candidateMimeTypes = [
+          'video/webm;codecs=vp9,opus',
+          'video/webm;codecs=vp8,opus',
+          'video/webm',
+          'video/mp4',
+        ];
+        const supportedMimeType =
+          candidateMimeTypes.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
+        const recorderOptions: MediaRecorderOptions = supportedMimeType
+          ? { mimeType: supportedMimeType, videoBitsPerSecond: 4_500_000 }
+          : { videoBitsPerSecond: 4_500_000 };
 
-        const recorder = new MediaRecorder(combinedStream, {
-          mimeType,
-          videoBitsPerSecond: 4_500_000,
-        });
+        const recorder = new MediaRecorder(combinedStream, recorderOptions);
+        const finalMimeType = recorder.mimeType || supportedMimeType || 'video/webm';
         mediaRecorderRef.current = recorder;
 
         const chunks: BlobPart[] = [];
@@ -1457,9 +1612,13 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
         };
 
         const startTime = performance.now();
-        const stoppedPromise = new Promise<Blob>((resolve) => {
+        const stoppedPromise = new Promise<Blob>((resolve, reject) => {
           recorder.onstop = () => {
-            resolve(new Blob(chunks, { type: mimeType }));
+            resolve(new Blob(chunks, { type: finalMimeType }));
+          };
+          recorder.onerror = (ev) => {
+            const err = (ev as unknown as { error?: Error }).error;
+            reject(err || new Error('Video encoder failed during recording.'));
           };
         });
 
@@ -1468,11 +1627,16 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
         for (let i = 0; i < production.scenes.length; i++) {
           if (signal.aborted) break;
           if (i > 0) {
+            const prevScene = productionRef.current.scenes[i - 1];
+            const glideDur = Math.max(0.55, prevScene?.transitionDurationSec ?? 0.65);
             snapshotAndStartTransition(i - 1);
+            syncSceneStageImmediate(i, true, glideDur);
+          } else {
+            syncSceneStageImmediate(0, false);
           }
           onSelectScene(i);
           setStatusMessage(`Recording Scene ${i + 1} of ${production.scenes.length}...`);
-          await sleepWithAbort(140, signal);
+          await sleepWithAbort(60, signal);
           if (signal.aborted) break;
           await playSceneAudioAndWait(i, signal);
           if (!signal.aborted && i < production.scenes.length - 1) {
@@ -1500,7 +1664,7 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
             skillName: production.skillName,
             durationSec,
             fileSizeBytes: videoBlob.size,
-            mimeType,
+            mimeType: finalMimeType,
             blobUrl,
             createdAt: new Date().toISOString(),
           });
@@ -1511,8 +1675,8 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
           stopMusicTrack();
         }
         mediaRecorderRef.current = null;
+        // Stop ONLY temporary canvas capture video tracks; preserve singleton dest.stream audio tracks for repeat exports
         canvasStream.getTracks().forEach((t) => t.stop());
-        combinedStream.getTracks().forEach((t) => t.stop());
       }
     } catch (err) {
       if (playbackAbortRef.current === signal) {
@@ -1520,6 +1684,7 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
       }
     } finally {
       if (playbackAbortRef.current === signal) {
+        audioClockRef.current.active = false;
         stopMusicTrack();
         setIsPlaying(false);
         setPlaybackMode('idle');
@@ -1654,9 +1819,25 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
                 <button
                   key={cam}
                   type="button"
-                  onClick={() => onUpdateScene(safeSceneIndex, { cameraPreset: cam })}
+                  onClick={() => {
+                    const nextMotion: CameraKeyframeConfig = {
+                      ...activeCameraMotion,
+                      startPreset: cam,
+                      endPreset:
+                        activeCameraMotion.motionStyle === 'hold'
+                          ? cam
+                          : activeCameraMotion.endPreset,
+                    };
+                    onUpdateScene(safeSceneIndex, {
+                      cameraPreset: cam,
+                      cameraMotion: nextMotion,
+                    });
+                    if (playbackModeRef.current === 'idle') {
+                      stageRef.current?.setCameraTimelineProgress(0);
+                    }
+                  }}
                   className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                    activeScene?.cameraPreset === cam
+                    activeCameraMotion.startPreset === cam
                       ? 'vs-elevated vs-text'
                       : 'vs-text-muted hover:vs-text'
                   }`}
@@ -1684,7 +1865,7 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between text-[11px] font-mono vs-text-muted">
-                  <span>0{idx + 1}</span>
+                  <span>{String(idx + 1).padStart(2, '0')}</span>
                   <span>{sc.audioBase64 ? 'Voice Ready' : 'Draft'}</span>
                 </div>
                 <div className="text-xs font-semibold truncate mt-0.5 vs-text">{sc.title}</div>
@@ -1752,9 +1933,12 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
           onPlayFromOffset={handlePlayFromOffset}
           onStopPlayback={stopPlayback}
           onScrubPosition={(sec, durationSec) => {
-            if (playbackMode === 'idle') {
+            if (playbackModeRef.current === 'idle') {
+              setPreviewCameraSweep(false);
               sceneElapsedRef.current = sec;
               sceneDurationRef.current = durationSec;
+              const p = durationSec > 0 ? Math.min(1, Math.max(0, sec / durationSec)) : 0;
+              stageRef.current?.setCameraTimelineProgress(p, true);
             }
           }}
         />
@@ -1803,9 +1987,39 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
             <button
               type="button"
               onClick={() => {
+                setCameraDrawerOpen((open) => {
+                  const next = !open;
+                  if (next) {
+                    setMusicDrawerOpen(false);
+                    setSubtitleDrawerOpen(false);
+                    setWardrobeOpen(false);
+                  } else {
+                    setPreviewCameraSweep(false);
+                    setPreviewCameraProgress(0);
+                  }
+                  return next;
+                });
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-red-500 ${
+                cameraDrawerOpen
+                  ? 'border-red-500 bg-red-600 text-white'
+                  : 'vs-elevated'
+              }`}
+            >
+              <Camera className="w-3.5 h-3.5" />
+              {cameraDrawerOpen
+                ? 'Close Camera Motion'
+                : `Camera · ${getPresetShortLabel(activeCameraMotion.startPreset)}→${getPresetShortLabel(activeCameraMotion.endPreset)} (${getMotionShortLabel(activeCameraMotion.motionStyle)})`}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 setMusicDrawerOpen((open) => {
                   const next = !open;
                   if (next) {
+                    setCameraDrawerOpen(false);
+                    setPreviewCameraSweep(false);
                     setSubtitleDrawerOpen(false);
                     setWardrobeOpen(false);
                   }
@@ -1832,6 +2046,8 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
                 setSubtitleDrawerOpen((open) => {
                   const next = !open;
                   if (next) {
+                    setCameraDrawerOpen(false);
+                    setPreviewCameraSweep(false);
                     setWardrobeOpen(false);
                     setMusicDrawerOpen(false);
                   }
@@ -1854,6 +2070,8 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
                 setWardrobeOpen((open) => {
                   const next = !open;
                   if (next) {
+                    setCameraDrawerOpen(false);
+                    setPreviewCameraSweep(false);
                     setSubtitleDrawerOpen(false);
                     setMusicDrawerOpen(false);
                   }
@@ -1872,6 +2090,67 @@ export const VideoStudioStage: React.FC<VideoStudioStageProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Expandable 3D Camera Pan & Zoom Keyframes Drawer (Zero Viewport Occlusion) */}
+      {cameraDrawerOpen && activeScene && (
+        <CameraMotionDrawer
+          sceneNumber={safeSceneIndex + 1}
+          sceneTitle={activeScene.title}
+          sceneCount={production.scenes.length}
+          motion={activeCameraMotion}
+          isPreviewingSweep={previewCameraSweep}
+          previewSweepProgress={previewCameraProgress}
+          isPlaybackActive={isPlaying}
+          onChangeMotion={(patch) => {
+            const nextMotion: CameraKeyframeConfig = {
+              ...activeCameraMotion,
+              ...patch,
+            };
+            onUpdateScene(safeSceneIndex, {
+              cameraPreset: nextMotion.startPreset,
+              cameraMotion: nextMotion,
+            });
+          }}
+          onReplaceMotion={(nextMotion) => {
+            onUpdateScene(safeSceneIndex, {
+              cameraPreset: nextMotion.startPreset,
+              cameraMotion: nextMotion,
+            });
+          }}
+          onApplyToAllScenes={() => {
+            if (onApplyCameraMotionToAll) {
+              onApplyCameraMotionToAll(activeCameraMotion);
+            } else {
+              production.scenes.forEach((_, idx) => {
+                onUpdateScene(idx, {
+                  cameraPreset: activeCameraMotion.startPreset,
+                  cameraMotion: { ...activeCameraMotion },
+                });
+              });
+            }
+          }}
+          onTogglePreviewSweep={() => {
+            if (isPlaying) return;
+            setPreviewCameraSweep((prev) => {
+              const next = !prev;
+              previewCameraElapsedRef.current = 0;
+              setPreviewCameraProgress(0);
+              if (!next) {
+                stageRef.current?.setCameraTimelineProgress(0);
+              }
+              return next;
+            });
+          }}
+          onClose={() => {
+            setCameraDrawerOpen(false);
+            setPreviewCameraSweep(false);
+            setPreviewCameraProgress(0);
+            if (playbackModeRef.current === 'idle') {
+              stageRef.current?.setCameraTimelineProgress(0);
+            }
+          }}
+        />
+      )}
 
       {/* Expandable Background Cinematic Music & Auto-Ducking Drawer */}
       {musicDrawerOpen && (

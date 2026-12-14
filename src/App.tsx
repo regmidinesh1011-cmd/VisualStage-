@@ -54,6 +54,7 @@ import { formatErrorMessage } from './lib/validation';
 import type {
   AppTheme,
   BackgroundMusicSettings,
+  CameraKeyframeConfig,
   ChannelAnalysisRecord,
   ChannelAnalysisResult,
   CharacterArchetype,
@@ -474,9 +475,18 @@ export default function App() {
       setProduction(prod);
       setActiveSceneIndex(0);
 
-      await saveUserProductionRecord(userProfile.uid, prod);
-      const refreshedProds = await loadUserProductions(userProfile.uid);
-      setSavedProductions(refreshedProds);
+      try {
+        await saveUserProductionRecord(userProfile.uid, prod);
+        const refreshedProds = await loadUserProductions(userProfile.uid);
+        setSavedProductions(refreshedProds);
+      } catch (saveErr) {
+        setStudioError(
+          formatErrorMessage(
+            saveErr,
+            'Storyboard is ready below, but saving production metadata to your library failed.'
+          )
+        );
+      }
     } catch (err) {
       setStudioError(formatErrorMessage(err, 'Failed to build 3D production.'));
     } finally {
@@ -500,6 +510,20 @@ export default function App() {
         scenes: prev.scenes.map((sc) => ({
           ...sc,
           subtitleStyle: { ...style },
+        })),
+      };
+    });
+  };
+
+  const handleApplyCameraMotionToAll = (motion: CameraKeyframeConfig) => {
+    setProduction((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        scenes: prev.scenes.map((sc) => ({
+          ...sc,
+          cameraPreset: motion.startPreset,
+          cameraMotion: { ...motion },
         })),
       };
     });
@@ -579,6 +603,11 @@ export default function App() {
         ? { ...prev, characterArchetype: archetype, costumeId: matchingBuiltIn.id }
         : prev
     );
+    try {
+      localStorage.setItem(`vs_active_costume_${userProfile.uid}`, matchingBuiltIn.id);
+    } catch {
+      // Ignore storage fallback
+    }
   };
 
   const handleExportComplete = async (reel: ExportedReel) => {
@@ -1072,6 +1101,7 @@ export default function App() {
                   onSelectScene={setActiveSceneIndex}
                   onUpdateScene={handleUpdateScene}
                   onApplySubtitleStyleToAll={handleApplySubtitleStyleToAll}
+                  onApplyCameraMotionToAll={handleApplyCameraMotionToAll}
                   onUpdateBackgroundMusic={handleUpdateBackgroundMusic}
                   onChangeCharacter={handleChangeCharacterInProd}
                   onSelectCostume={handleSelectCostume}

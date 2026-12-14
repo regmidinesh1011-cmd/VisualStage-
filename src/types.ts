@@ -8,6 +8,28 @@ export type SceneLayoutMode = 'split_screen' | 'pip_host' | 'broll_cutaway' | 's
 
 export type CameraPreset = 'medium' | 'closeup' | 'wide' | 'over_shoulder';
 
+export type CameraMotionStyle =
+  | 'hold'
+  | 'dolly_in'
+  | 'dolly_out'
+  | 'pan_left'
+  | 'pan_right'
+  | 'orbit_arc'
+  | 'crane_up'
+  | 'dramatic_push';
+
+export type CameraEasingStyle = 'linear' | 'ease_in_out' | 'ease_out' | 'cinematic';
+
+export interface CameraKeyframeConfig {
+  startPreset: CameraPreset;
+  endPreset: CameraPreset;
+  motionStyle: CameraMotionStyle;
+  panAmount: number;
+  tiltAmount: number;
+  zoomDelta: number;
+  easing: CameraEasingStyle;
+}
+
 export type LibraryItemStatus = 'active' | 'pinned' | 'archived';
 
 export type AppTheme = 'dark' | 'default' | 'light';
@@ -143,6 +165,7 @@ export interface StoryboardScene {
   characterMood: CharacterMood;
   layoutMode: SceneLayoutMode;
   cameraPreset: CameraPreset;
+  cameraMotion?: CameraKeyframeConfig;
   videoSearchQuery: string;
   lowerThirdHeadline: string;
   updateTicker: string;

@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import {
+  applyCameraEasing,
+  BASE_CAMERA_FOV,
+  DEFAULT_CAMERA_MOTION,
+} from '../lib/cameraMotion';
 import type {
   AppTheme,
+  CameraKeyframeConfig,
   CameraPreset,
   CharacterArchetype,
   CharacterCostume,
@@ -75,6 +81,8 @@ export interface StageState {
   archetype: CharacterArchetype;
   mood: CharacterMood;
   cameraPreset: CameraPreset;
+  cameraMotion?: CameraKeyframeConfig | null;
+  cameraProgress?: number;
   voiceLevel: number; // 0..1 from Web Audio AnalyserNode
   accentColor: string;
   appTheme?: AppTheme;
@@ -149,6 +157,8 @@ export class ThreeCharacterStage {
     archetype: 'alex',
     mood: 'explain',
     cameraPreset: 'medium',
+    cameraMotion: { ...DEFAULT_CAMERA_MOTION },
+    cameraProgress: 0,
     voiceLevel: 0,
     accentColor: '#ef4444',
     appTheme: 'default',
@@ -163,10 +173,25 @@ export class ThreeCharacterStage {
   private blinkAmount = 0;
   private textureBuildSeq = 0;
 
-  // Pre-allocated camera target vectors (zero GC in loop)
+  // Pre-allocated camera keyframe & cross-scene glide vectors (zero GC in loop)
   private camPosTarget = new THREE.Vector3(0.15, 1.52, 3.05);
   private camLookTarget = new THREE.Vector3(0, 1.35, 0);
   private camLookCurrent = new THREE.Vector3(0, 1.35, 0);
+  private camFovTarget = BASE_CAMERA_FOV;
+
+  private camStartPos = new THREE.Vector3();
+  private camEndPos = new THREE.Vector3();
+  private camStartLook = new THREE.Vector3();
+  private camEndLook = new THREE.Vector3();
+  private camDesiredPos = new THREE.Vector3();
+  private camDesiredLook = new THREE.Vector3();
+
+  private glideActive = false;
+  private glideElapsed = 0;
+  private glideDuration = 0.75;
+  private glideFromPos = new THREE.Vector3(0.15, 1.52, 3.05);
+  private glideFromLook = new THREE.Vector3(0, 1.35, 0);
+  private glideFromFov = BASE_CAMERA_FOV;
 
   constructor(private container: HTMLElement) {
     this.isSoftwareGl = (() => {
@@ -752,11 +777,36 @@ export class ThreeCharacterStage {
     if (this.state.appTheme !== prevTheme) {
       this.applyStageTheme(this.state.appTheme ?? 'default');
     }
-    this.updateCameraTargets(this.state.cameraPreset);
+    this.evaluateCameraTargets();
   }
 
   public setVoiceLevel(level: number) {
     this.state.voiceLevel = level;
+  }
+
+  public setCameraTimelineProgress(progress: number, instant = false) {
+    const clamped = THREE.MathUtils.clamp(progress, 0, 1);
+    this.state.cameraProgress = clamped;
+    this.evaluateCameraTargets();
+    if (instant) {
+      this.glideActive = false;
+      this.camera.position.copy(this.camPosTarget);
+      this.camLookCurrent.copy(this.camLookTarget);
+      this.camera.lookAt(this.camLookCurrent);
+      if (Math.abs(this.camera.fov - this.camFovTarget) > 0.01) {
+        this.camera.fov = this.camFovTarget;
+        this.camera.updateProjectionMatrix();
+      }
+    }
+  }
+
+  public triggerCameraGlide(durationSec = 0.75) {
+    this.glideFromPos.copy(this.camera.position);
+    this.glideFromLook.copy(this.camLookCurrent);
+    this.glideFromFov = this.camera.fov;
+    this.glideElapsed = 0;
+    this.glideDuration = THREE.MathUtils.clamp(durationSec, 0.25, 1.8);
+    this.glideActive = true;
   }
 
   private applyStageTheme(theme: AppTheme) {
@@ -988,26 +1038,82 @@ export class ThreeCharacterStage {
     }
   }
 
-  private updateCameraTargets(preset: CameraPreset) {
+  private writePresetPose(
+    preset: CameraPreset,
+    outPos: THREE.Vector3,
+    outLook: THREE.Vector3
+  ): number {
     switch (preset) {
       case 'closeup':
-        this.camPosTarget.set(0.08, 1.56, 2.05);
-        this.camLookTarget.set(0, 1.48, 0.05);
-        break;
+        outPos.set(0.08, 1.56, 2.05);
+        outLook.set(0, 1.48, 0.05);
+        return 33;
       case 'wide':
-        this.camPosTarget.set(0.35, 1.68, 4.15);
-        this.camLookTarget.set(0, 1.25, 0);
-        break;
+        outPos.set(0.35, 1.68, 4.15);
+        outLook.set(0, 1.25, 0);
+        return 39;
       case 'over_shoulder':
-        this.camPosTarget.set(-1.15, 1.64, 2.75);
-        this.camLookTarget.set(0.1, 1.4, 0);
-        break;
+        outPos.set(-1.15, 1.64, 2.75);
+        outLook.set(0.1, 1.4, 0);
+        return 35;
       case 'medium':
       default:
-        this.camPosTarget.set(0.15, 1.52, 3.05);
-        this.camLookTarget.set(0, 1.35, 0);
-        break;
+        outPos.set(0.15, 1.52, 3.05);
+        outLook.set(0, 1.35, 0);
+        return 36;
     }
+  }
+
+  private evaluateCameraTargets() {
+    const motion = this.state.cameraMotion;
+    if (!motion) {
+      this.camFovTarget = this.writePresetPose(
+        this.state.cameraPreset,
+        this.camPosTarget,
+        this.camLookTarget
+      );
+      return;
+    }
+
+    const startFov = this.writePresetPose(
+      motion.startPreset ?? this.state.cameraPreset,
+      this.camStartPos,
+      this.camStartLook
+    );
+    const endFovBase = this.writePresetPose(
+      motion.endPreset ?? motion.startPreset ?? this.state.cameraPreset,
+      this.camEndPos,
+      this.camEndLook
+    );
+
+    const progress = THREE.MathUtils.clamp(this.state.cameraProgress ?? 0, 0, 1);
+    const u = applyCameraEasing(progress, motion.easing ?? 'cinematic');
+
+    this.camPosTarget.lerpVectors(this.camStartPos, this.camEndPos, u);
+    this.camLookTarget.lerpVectors(this.camStartLook, this.camEndLook, u);
+
+    // Apply lateral pan, vertical crane/tilt, and curved orbit arc offsets
+    const panTravel = (u - 0.35) * THREE.MathUtils.clamp(motion.panAmount, -1, 1);
+    const tiltTravel = (u - 0.35) * THREE.MathUtils.clamp(motion.tiltAmount, -1, 1);
+
+    this.camPosTarget.x += panTravel * 0.85;
+    this.camLookTarget.x += panTravel * 0.18;
+
+    this.camPosTarget.y += tiltTravel * 0.42;
+    this.camLookTarget.y += tiltTravel * 0.14;
+
+    if (motion.motionStyle === 'orbit_arc') {
+      const arcBell = Math.sin(u * Math.PI);
+      this.camPosTarget.z -= arcBell * 0.24;
+      this.camPosTarget.x += arcBell * (motion.panAmount >= 0 ? 0.16 : -0.16);
+    }
+
+    const endFov = THREE.MathUtils.clamp(
+      endFovBase + THREE.MathUtils.clamp(motion.zoomDelta, -12, 12),
+      22,
+      52
+    );
+    this.camFovTarget = THREE.MathUtils.lerp(startFov, endFov, u);
   }
 
   public resize(width: number, height: number) {
@@ -1024,14 +1130,45 @@ export class ThreeCharacterStage {
     const t = this.clock.getElapsedTime();
     const voice = THREE.MathUtils.clamp(this.state.voiceLevel, 0, 1);
 
-    // Smooth camera preset damping
-    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.camPosTarget.x, 4.2, dt);
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this.camPosTarget.y, 4.2, dt);
-    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.camPosTarget.z, 4.2, dt);
-    this.camLookCurrent.x = THREE.MathUtils.damp(this.camLookCurrent.x, this.camLookTarget.x, 4.5, dt);
-    this.camLookCurrent.y = THREE.MathUtils.damp(this.camLookCurrent.y, this.camLookTarget.y, 4.5, dt);
-    this.camLookCurrent.z = THREE.MathUtils.damp(this.camLookCurrent.z, this.camLookTarget.z, 4.5, dt);
+    this.evaluateCameraTargets();
+
+    let desiredFov = this.camFovTarget;
+    let followSpeed = 5.4;
+
+    if (this.glideActive) {
+      this.glideElapsed += dt;
+      const rawG = THREE.MathUtils.clamp(
+        this.glideElapsed / Math.max(0.2, this.glideDuration),
+        0,
+        1
+      );
+      // Smooth quintic blend from outgoing scene's live world pose into incoming scene trajectory
+      const g = rawG * rawG * rawG * (rawG * (rawG * 6 - 15) + 10);
+      this.camDesiredPos.lerpVectors(this.glideFromPos, this.camPosTarget, g);
+      this.camDesiredLook.lerpVectors(this.glideFromLook, this.camLookTarget, g);
+      desiredFov = THREE.MathUtils.lerp(this.glideFromFov, this.camFovTarget, g);
+      followSpeed = 12;
+      if (rawG >= 1) {
+        this.glideActive = false;
+      }
+    } else {
+      this.camDesiredPos.copy(this.camPosTarget);
+      this.camDesiredLook.copy(this.camLookTarget);
+    }
+
+    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.camDesiredPos.x, followSpeed, dt);
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this.camDesiredPos.y, followSpeed, dt);
+    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.camDesiredPos.z, followSpeed, dt);
+    this.camLookCurrent.x = THREE.MathUtils.damp(this.camLookCurrent.x, this.camDesiredLook.x, followSpeed + 0.5, dt);
+    this.camLookCurrent.y = THREE.MathUtils.damp(this.camLookCurrent.y, this.camDesiredLook.y, followSpeed + 0.5, dt);
+    this.camLookCurrent.z = THREE.MathUtils.damp(this.camLookCurrent.z, this.camDesiredLook.z, followSpeed + 0.5, dt);
     this.camera.lookAt(this.camLookCurrent);
+
+    const nextFov = THREE.MathUtils.damp(this.camera.fov, desiredFov, followSpeed, dt);
+    if (Math.abs(nextFov - this.camera.fov) > 0.01) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
 
     // Natural Blinking (when stylized 3D eyes are visible)
     this.blinkTimer += dt;

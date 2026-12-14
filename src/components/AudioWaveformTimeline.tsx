@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  Camera,
   CopyCheck,
   Loader2,
   Pause,
@@ -9,6 +10,11 @@ import {
   Sparkles,
   Volume2,
 } from 'lucide-react';
+import {
+  getMotionShortLabel,
+  getPresetShortLabel,
+  resolveSceneCameraMotion,
+} from '../lib/cameraMotion';
 import type { AppTheme, SceneTransitionStyle, StoryboardScene } from '../types';
 
 interface DecodedWaveformData {
@@ -295,6 +301,8 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
   onScrubPosition,
 }) => {
   const activeScene = scenes[activeSceneIndex];
+  const scenesRef = useRef(scenes);
+  scenesRef.current = scenes;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragModeRef = useRef<'none' | 'scrub' | 'transition'>('none');
 
@@ -345,19 +353,26 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
     let cancelled = false;
     setScrubSec(0);
 
-    if (!activeScene?.audioBase64) {
+    const targetIndex = activeSceneIndex;
+    const targetSceneId = activeScene?.id;
+    const targetAudioBase64 = activeScene?.audioBase64;
+    const targetDuration = activeScene?.audioDurationSec;
+
+    if (!targetAudioBase64 || !targetSceneId) {
       setWaveform(null);
       setIsDecoding(false);
       return;
     }
 
     setIsDecoding(true);
-    void decodeSceneWaveform(activeScene.audioBase64)
+    void decodeSceneWaveform(targetAudioBase64)
       .then((data) => {
         if (cancelled) return;
+        const currentAtTarget = scenesRef.current[targetIndex];
+        if (!currentAtTarget || currentAtTarget.id !== targetSceneId) return;
         setWaveform(data);
-        if (!activeScene.audioDurationSec || Math.abs(activeScene.audioDurationSec - data.durationSec) > 0.08) {
-          onUpdateScene(activeSceneIndex, { audioDurationSec: data.durationSec });
+        if (!targetDuration || Math.abs(targetDuration - data.durationSec) > 0.08) {
+          onUpdateScene(targetIndex, { audioDurationSec: data.durationSec });
         }
       })
       .catch(() => {
@@ -620,6 +635,12 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
               TRANSITION_EFFECTS.find((e) => e.id === effectId) ?? TRANSITION_EFFECTS[2];
             const isConnectorHovered = hoveredTransitionIdx === idx;
             const isTransitionLive = activeTransitionFromIndex === idx;
+            const camMotion = resolveSceneCameraMotion(sc);
+            const camBadgeText =
+              camMotion.startPreset === camMotion.endPreset
+                ? `${getPresetShortLabel(camMotion.startPreset)} · ${getMotionShortLabel(camMotion.motionStyle)}`
+                : `${getPresetShortLabel(camMotion.startPreset)}→${getPresetShortLabel(camMotion.endPreset)} · ${getMotionShortLabel(camMotion.motionStyle)}`;
+            const paddedSceneNum = String(idx + 1).padStart(2, '0');
             return (
               <React.Fragment key={sc.id}>
                 <button
@@ -627,9 +648,9 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => onSelectScene(idx)}
-                  style={{ flexGrow: Math.max(2, Math.round(span * 10)), flexBasis: '76px' }}
-                  title={`Scene ${idx + 1}: ${sc.title} (${dur.toFixed(1)}s + ${gap.toFixed(2)}s hold)`}
-                  className={`relative rounded-sm px-2.5 py-1 flex flex-col justify-between text-left transition-colors duration-150 cursor-pointer overflow-hidden focus-visible:outline-2 focus-visible:outline-red-500 ${
+                  style={{ flexGrow: Math.max(2, Math.round(span * 10)), flexBasis: '92px' }}
+                  title={`Scene ${idx + 1}: ${sc.title} (${dur.toFixed(1)}s + ${gap.toFixed(2)}s hold · Camera: ${camBadgeText})`}
+                  className={`relative rounded-sm px-2.5 py-1 flex flex-col justify-between gap-0.5 text-left transition-colors duration-150 cursor-pointer overflow-hidden focus-visible:outline-2 focus-visible:outline-red-500 ${
                     isSelected
                       ? 'bg-red-600 text-white'
                       : sc.audioBase64
@@ -638,10 +659,18 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between w-full text-[11px] font-mono tabular-nums">
-                    <span className="font-semibold">0{idx + 1}</span>
+                    <span className="font-semibold">{paddedSceneNum}</span>
                     <span className="opacity-85">{dur.toFixed(1)}s</span>
                   </div>
-                  <div className="text-[10px] truncate opacity-85 w-full">{sc.title}</div>
+                  <div className="text-[10px] truncate opacity-90 w-full">{sc.title}</div>
+                  <div
+                    className={`flex items-center gap-1 text-[9px] font-mono truncate w-full ${
+                      isSelected ? 'text-white/85' : 'vs-text-muted opacity-85'
+                    }`}
+                  >
+                    <Camera className="w-2.5 h-2.5 shrink-0" />
+                    <span className="truncate">{camBadgeText}</span>
+                  </div>
                 </button>
 
                 {idx < scenes.length - 1 && (
@@ -697,7 +726,7 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             <span className="font-semibold vs-text">
-              Scene 0{activeSceneIndex + 1} Waveform
+              Scene {String(activeSceneIndex + 1).padStart(2, '0')} Waveform
             </span>
             <span className="font-mono vs-text-muted tabular-nums">
               {formatTimecode(currentCursorSec)} / {formatTimecode(effectiveDurationSec)}
@@ -819,16 +848,16 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
                         accentColor={accentColor}
                         animate
                         size="lg"
-                        fromLabel={`0${inspectedIdx + 1}`}
-                        toLabel={`0${inspectedIdx + 2}`}
+                        fromLabel={String(inspectedIdx + 1).padStart(2, '0')}
+                        toLabel={String(inspectedIdx + 2).padStart(2, '0')}
                       />
                     </span>
                     <div className="leading-tight">
                       <div className="text-xs font-medium vs-text-secondary whitespace-nowrap">
                         {hoveredTransitionIdx !== null && hoveredTransitionIdx !== activeSceneIndex
-                          ? `Inspecting 0${inspectedIdx + 1} → 0${inspectedIdx + 2}`
+                          ? `Inspecting ${String(inspectedIdx + 1).padStart(2, '0')} → ${String(inspectedIdx + 2).padStart(2, '0')}`
                           : activeSceneIndex < scenes.length - 1
-                            ? `Transition (0${activeSceneIndex + 1} → 0${activeSceneIndex + 2})`
+                            ? `Transition (${String(activeSceneIndex + 1).padStart(2, '0')} → ${String(activeSceneIndex + 2).padStart(2, '0')}) · Glide`
                             : 'Outro Exit Transition'}
                       </div>
                       <div className="text-[11px] font-mono vs-text-muted tabular-nums">

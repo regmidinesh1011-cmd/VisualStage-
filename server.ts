@@ -182,6 +182,17 @@ const VALID_SECTION_TYPES = new Set(['hook', 'update', 'analysis', 'evidence', '
 const VALID_CHARACTER_MOODS = new Set(['explain', 'excited', 'analytical', 'breaking']);
 const VALID_LAYOUT_MODES = new Set(['split_screen', 'pip_host', 'broll_cutaway', 'stage_focus']);
 const VALID_CAMERA_PRESETS = new Set(['medium', 'closeup', 'wide', 'over_shoulder']);
+const VALID_MOTION_STYLES = new Set([
+  'hold',
+  'dolly_in',
+  'dolly_out',
+  'pan_left',
+  'pan_right',
+  'orbit_arc',
+  'crane_up',
+  'dramatic_push',
+]);
+const VALID_EASING_STYLES = new Set(['linear', 'ease_in_out', 'ease_out', 'cinematic']);
 
 function normalizeEnum<T extends string>(val: unknown, allowed: Set<string>, fallback: T): T {
   const str = typeof val === 'string' ? val.trim().toLowerCase() : '';
@@ -1042,10 +1053,16 @@ Rules for each scene:
 2. "videoSearchQuery": 2 to 3 simple, concrete visual English nouns for searching Wikimedia Commons & NASA real video archives (e.g. "rocket launch", "computer microchip", "wind turbine", "city skyline", "solar panel", "ocean waves", "robotic arm", "earth orbit"). Avoid abstract buzzwords!
 3. "characterMood": One of "explain", "excited", "analytical", "breaking".
 4. "layoutMode": One of "split_screen", "pip_host", "broll_cutaway", "stage_focus". Vary them across scenes for visual rhythm while honoring the skill's defaultLayout.
-5. "cameraPreset": One of "medium", "closeup", "wide", "over_shoulder".
-6. "lowerThirdHeadline": Crisp 4-6 word broadcast headline.
-7. "updateTicker": Crisp 1-line live update fact shown in the video ticker.
-8. "sourceIndex": Integer index into Grounded Sources (0 if none).`,
+5. "cameraPreset": Starting camera framing — one of "medium", "closeup", "wide", "over_shoulder".
+6. "endCameraPreset": Ending camera framing — one of "medium", "closeup", "wide", "over_shoulder". Vary start-to-end framing across scenes for cinematic movement!
+7. "motionStyle": One of "hold", "dolly_in", "dolly_out", "pan_left", "pan_right", "orbit_arc", "crane_up", "dramatic_push".
+8. "panAmount": Number between -0.8 and 0.8 (lateral camera pan/truck).
+9. "tiltAmount": Number between -0.6 and 0.6 (vertical camera crane/tilt).
+10. "zoomDelta": Number between -10 and 8 (FOV lens zoom delta in degrees; negative zooms in tighter, positive widens out).
+11. "cameraEasing": One of "cinematic", "ease_in_out", "ease_out", "linear".
+12. "lowerThirdHeadline": Crisp 4-6 word broadcast headline.
+13. "updateTicker": Crisp 1-line live update fact shown in the video ticker.
+14. "sourceIndex": Integer index into Grounded Sources (0 if none).`,
         config: {
           responseMimeType: 'application/json',
           responseSchema: {
@@ -1075,6 +1092,12 @@ Rules for each scene:
                     characterMood: { type: Type.STRING },
                     layoutMode: { type: Type.STRING },
                     cameraPreset: { type: Type.STRING },
+                    endCameraPreset: { type: Type.STRING },
+                    motionStyle: { type: Type.STRING },
+                    panAmount: { type: Type.NUMBER },
+                    tiltAmount: { type: Type.NUMBER },
+                    zoomDelta: { type: Type.NUMBER },
+                    cameraEasing: { type: Type.STRING },
                     videoSearchQuery: { type: Type.STRING },
                     lowerThirdHeadline: { type: Type.STRING },
                     updateTicker: { type: Type.STRING },
@@ -1105,6 +1128,20 @@ Rules for each scene:
           characterMood: 'explain' | 'excited' | 'analytical' | 'breaking';
           layoutMode: 'split_screen' | 'pip_host' | 'broll_cutaway' | 'stage_focus';
           cameraPreset: 'medium' | 'closeup' | 'wide' | 'over_shoulder';
+          endCameraPreset?: 'medium' | 'closeup' | 'wide' | 'over_shoulder';
+          motionStyle?:
+            | 'hold'
+            | 'dolly_in'
+            | 'dolly_out'
+            | 'pan_left'
+            | 'pan_right'
+            | 'orbit_arc'
+            | 'crane_up'
+            | 'dramatic_push';
+          panAmount?: number;
+          tiltAmount?: number;
+          zoomDelta?: number;
+          cameraEasing?: 'linear' | 'ease_in_out' | 'ease_out' | 'cinematic';
           videoSearchQuery: string;
           lowerThirdHeadline: string;
           updateTicker: string;
@@ -1128,9 +1165,69 @@ Rules for each scene:
         VALID_LAYOUT_MODES,
         'split_screen'
       );
+      const clampNumeric = (val: unknown, min: number, max: number, fallback: number) =>
+        typeof val === 'number' && Number.isFinite(val)
+          ? Math.min(max, Math.max(min, val))
+          : fallback;
+
+      type CamPreset = 'medium' | 'closeup' | 'wide' | 'over_shoulder';
+      type MotionStyle =
+        | 'hold'
+        | 'dolly_in'
+        | 'dolly_out'
+        | 'pan_left'
+        | 'pan_right'
+        | 'orbit_arc'
+        | 'crane_up'
+        | 'dramatic_push';
+      type EasingStyle = 'linear' | 'ease_in_out' | 'ease_out' | 'cinematic';
+
       const enrichedScenes = await Promise.all(
         rawScenes.map(async (scene, idx) => {
           const clips = await searchInternetVideos(scene.videoSearchQuery, 4);
+          const startCam = normalizeEnum<CamPreset>(
+            scene.cameraPreset,
+            VALID_CAMERA_PRESETS,
+            'medium'
+          );
+          const defaultEndCam: CamPreset =
+            idx === 0 ? 'closeup' : idx === rawScenes.length - 1 ? 'wide' : startCam;
+          const endCam = normalizeEnum<CamPreset>(
+            scene.endCameraPreset,
+            VALID_CAMERA_PRESETS,
+            defaultEndCam
+          );
+          const defaultMotionStyle: MotionStyle =
+            idx === 0 ? 'dramatic_push' : idx % 2 === 1 ? 'pan_right' : 'dolly_in';
+          const motionStyle = normalizeEnum<MotionStyle>(
+            scene.motionStyle,
+            VALID_MOTION_STYLES,
+            defaultMotionStyle
+          );
+          const easing = normalizeEnum<EasingStyle>(
+            scene.cameraEasing,
+            VALID_EASING_STYLES,
+            skill.pacing === 'fast' ? 'ease_out' : 'cinematic'
+          );
+          const panAmount = clampNumeric(
+            scene.panAmount,
+            -1,
+            1,
+            motionStyle === 'pan_left' ? -0.55 : motionStyle === 'pan_right' ? 0.55 : 0
+          );
+          const tiltAmount = clampNumeric(
+            scene.tiltAmount,
+            -1,
+            1,
+            motionStyle === 'crane_up' ? 0.6 : 0.08
+          );
+          const zoomDelta = clampNumeric(
+            scene.zoomDelta,
+            -12,
+            12,
+            motionStyle === 'dolly_out' ? 4 : motionStyle === 'dramatic_push' ? -6 : -3
+          );
+
           return {
             id: `scene-${Date.now()}-${idx}`,
             title: scene.title || `Scene ${idx + 1}`,
@@ -1138,7 +1235,16 @@ Rules for each scene:
             narration: scene.narration || '',
             characterMood: normalizeEnum(scene.characterMood, VALID_CHARACTER_MOODS, 'explain'),
             layoutMode: normalizeEnum(scene.layoutMode, VALID_LAYOUT_MODES, fallbackLayout),
-            cameraPreset: normalizeEnum(scene.cameraPreset, VALID_CAMERA_PRESETS, 'medium'),
+            cameraPreset: startCam,
+            cameraMotion: {
+              startPreset: startCam,
+              endPreset: endCam,
+              motionStyle,
+              panAmount,
+              tiltAmount,
+              zoomDelta,
+              easing,
+            },
             videoSearchQuery: scene.videoSearchQuery || topic.trim(),
             lowerThirdHeadline: scene.lowerThirdHeadline || scene.title,
             updateTicker: scene.updateTicker || '',

@@ -68,8 +68,8 @@ function midiToHz(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-// Cache synthesized stereo buffers per track + sampleRate to avoid re-computing
-const TRACK_BUFFER_CACHE = new Map<string, AudioBuffer>();
+// Cache synthesized stereo buffers per AudioContext + track + sampleRate
+const CONTEXT_BUFFER_CACHE = new WeakMap<AudioContext, Map<string, AudioBuffer>>();
 
 function smoothEnvelope(tInSeg: number, segDur: number, attack: number, release: number): number {
   if (tInSeg < 0 || tInSeg > segDur) return 0;
@@ -84,7 +84,12 @@ export function synthesizeMusicTrackBuffer(
 ): AudioBuffer {
   const sampleRate = ctx.sampleRate;
   const cacheKey = `${trackId}:${sampleRate}`;
-  const cached = TRACK_BUFFER_CACHE.get(cacheKey);
+  let ctxCache = CONTEXT_BUFFER_CACHE.get(ctx);
+  if (!ctxCache) {
+    ctxCache = new Map<string, AudioBuffer>();
+    CONTEXT_BUFFER_CACHE.set(ctx, ctxCache);
+  }
+  const cached = ctxCache.get(cacheKey);
   if (cached) return cached;
 
   const meta =
@@ -284,10 +289,10 @@ export function synthesizeMusicTrackBuffer(
     right[i] = Math.tanh(lpR * 1.15) * 0.72 * loopWin;
   }
 
-  if (TRACK_BUFFER_CACHE.size >= 8) {
-    const oldest = TRACK_BUFFER_CACHE.keys().next().value;
-    if (oldest) TRACK_BUFFER_CACHE.delete(oldest);
+  if (ctxCache.size >= 8) {
+    const oldest = ctxCache.keys().next().value;
+    if (oldest) ctxCache.delete(oldest);
   }
-  TRACK_BUFFER_CACHE.set(cacheKey, buffer);
+  ctxCache.set(cacheKey, buffer);
   return buffer;
 }
